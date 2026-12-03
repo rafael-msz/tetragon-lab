@@ -1,0 +1,30 @@
+#!/bin/bash
+# /usr/local/sbin/hp-politicas-hash (L1, root 755). Gera ou confere o SHA256SUMS das pastas de politicas
+# que o lab carrega ao vivo no Tetragon:
+#   /usr/local/lib/hp/contencao   carregada pela escalada automatica (AR hp-escalada-contencao.sh)
+#   /usr/local/lib/hp/corte       carregada por "hp-periodo corte on"
+# Uso:
+#   hp-politicas-hash              gera o SHA256SUMS das duas pastas (rode depois de por ou tirar um .yaml)
+#   hp-politicas-hash --conferir [PASTA]   sai 1 se algum .yaml nao estiver no SHA256SUMS ou tiver hash diferente
+# Pasta sem nenhum .yaml: fica sem SHA256SUMS e conta como certa (nada a carregar).
+set -u
+PASTAS="/usr/local/lib/hp/contencao /usr/local/lib/hp/corte"
+[ "${1:-}" = --conferir ] && [ -n "${2:-}" ] && PASTAS=$2
+f=0
+for d in $PASTAS; do
+  [ -d "$d" ] || { echo "falta a pasta $d"; f=1; continue; }
+  n=$(find "$d" -maxdepth 1 -name '*.yaml' | wc -l)
+  if [ "${1:-}" = --conferir ]; then
+    [ "$n" = 0 ] && { echo "$d: vazia"; continue; }
+    [ -f "$d/SHA256SUMS" ] || { echo "$d: falta SHA256SUMS (rode hp-politicas-hash)"; f=1; continue; }
+    e=0
+    for y in "$d"/*.yaml; do grep -qE "^[0-9a-f]{64} [ *]$(basename "$y")\$" "$d/SHA256SUMS" || { echo "$d: $(basename "$y") sem hash (rode hp-politicas-hash)"; e=1; }; done
+    (cd "$d" && sha256sum -c --quiet SHA256SUMS) || { echo "$d: hash diferente"; e=1; }
+    [ $e = 0 ] && echo "$d: $n politica(s), hash OK" || f=1
+  else
+    if [ "$n" = 0 ]; then rm -f "$d/SHA256SUMS"; echo "$d: vazia"; continue; fi
+    (cd "$d" && sha256sum *.yaml > SHA256SUMS && chmod 644 SHA256SUMS)
+    echo "$d: SHA256SUMS com $n politica(s)"
+  fi
+done
+exit $f

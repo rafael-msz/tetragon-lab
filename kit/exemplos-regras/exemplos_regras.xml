@@ -1,0 +1,80 @@
+<!-- kit/exemplos-regras/exemplos_regras.xml: regras de EXEMPLO. NAO sao instaladas pelo guia.
+     Vieram da versao 1 do lab. Cada uma precisa de algo que o lab atual nao instala; veja o README.md
+     desta pasta antes de usar. Para ativar uma regra: copie-a para /var/ossec/etc/rules/regras_personalizadas.xml
+     (VM 102), confira com "sudo /var/ossec/bin/wazuh-analysisd -t" e reinicie o manager.
+     As faixas de ID destas regras ficam reservadas: nao use 110027-110031, 110034, 110055 nem 110120-110123
+     nas suas regras novas. -->
+<group name="tetragon,honeypot,exemplos,">
+
+  <!-- 110027: alguem em L1 mexeu nas politicas pelo tetra (add/delete/enable/disable).
+       ATENCAO: se ativar esta regra, troque o <if_sid> da 110032 (tetragon_zz_escalada_rules.xml) de 110000 para 110027;
+       senao a 110027 (nivel 14) passa na frente e a 110032 nunca aparece. -->
+  <rule id="110027" level="14">
+    <if_sid>110000</if_sid>
+    <field name="process_exec.process.binary">^/usr/bin/tetra$</field>
+    <field name="process_exec.process.arguments" type="pcre2">\btracingpolicy\s+(add|delete|enable|disable)\b</field>
+    <description>Politicas do sensor alteradas em L1 (tetra tracingpolicy).</description>
+    <group>hp_saude,</group>
+  </rule>
+
+  <rule id="110120" level="3">
+    <if_sid>110000</if_sid>
+    <field name="process_exec.process.binary">^/usr/local/bin/hp-canario$</field>
+    <field name="process_exec.process.ns.user.inum" type="pcre2">^4026531837(\.0+)?$</field>
+    <description>Batimento do canario de L1.</description>
+  </rule>
+  <rule id="110121" level="12">
+    <program_name>^hp-canario-check$</program_name>
+    <location>/var/log/hp-canario-check.log</location>
+    <match>SEM_BATIMENTO</match>
+    <description>Sensor mudo: sem batimento do canario de L1 ha mais de 5 min.</description>
+  </rule>
+  <rule id="110122" level="12">
+    <if_sid>504</if_sid>
+    <match>honeypot</match>
+    <description>Agente do honeypot desconectado.</description>
+  </rule>
+  <rule id="110123" level="12">
+    <if_sid>506</if_sid>
+    <match>honeypot</match>
+    <description>Agente do honeypot parado.</description>
+  </rule>
+  <rule id="110028" level="14">
+    <program_name>^tetragon-ctr$</program_name>
+    <location>/var/log/hp/tetragon-ctr.log</location>
+    <match type="pcre2">msg="(Unloading sensor|Sensor unloaded)</match>
+    <description>Sensor do Tetragon descarregado (politica removida/desativada ou Tetragon parando).</description>
+  </rule>
+  <rule id="110029" level="8">
+    <program_name>^tetragon-ctr$</program_name>
+    <location>/var/log/hp/tetragon-ctr.log</location>
+    <match type="pcre2">msg="Loaded sensor successfully</match>
+    <description>Sensor do Tetragon carregado (politica adicionada/ativada ou Tetragon subindo).</description>
+  </rule>
+  <rule id="110030" level="10" frequency="1500" timeframe="30" ignore="120">
+    <if_matched_group>tetragon</if_matched_group>
+    <if_group>tetragon</if_group>
+    <same_location/>
+    <description>Rajada de eventos do Tetragon (1500 em 30 s): o log pode rotacionar antes de o agente ler.</description>
+  </rule>
+  <rule id="110031" level="5">
+    <program_name>^hp-pausa-isca$</program_name>
+    <description>Active Response pausou (ou ja encontrou pausada) a isca.</description>
+  </rule>
+
+  <!-- 110034: FIM em tempo real (regras padrao 550/553/554) nas pastas da escalada e nos scripts de AR do agente. -->
+  <rule id="110034" level="14">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file" type="pcre2">^/usr/local/lib/hp/contencao/|^/var/ossec/active-response/bin/</field>
+    <description>Arquivos da escalada automatica ou da Active Response alterados em L1: $(file)</description>
+    <group>hp_saude,</group>
+  </rule>
+
+  <!-- 110055: FIM em tempo real na pasta do corte e no respondedor. -->
+  <rule id="110055" level="14">
+    <if_sid>550, 553, 554</if_sid>
+    <field name="file" type="pcre2">^/usr/local/lib/hp/corte/|^/usr/local/sbin/hp-corte-sessao$</field>
+    <description>Arquivos do corte de sessao (respondedor ou politicas) alterados em L1: $(file)</description>
+    <group>hp_saude,</group>
+  </rule>
+</group>

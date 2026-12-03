@@ -1,0 +1,11 @@
+# /etc/logrotate.d/hp-l2-ssh-log (L1) -- 21/11. Forca bruta gera muitas linhas. copytruncate: o servico segura o arquivo.
+/var/log/hp/l2-ssh.log {
+    daily
+    maxsize 20M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

@@ -1,0 +1,113 @@
+<!-- /var/ossec/etc/rules/tetragon_rules.xml (manager). Eventos do Tetragon (decoder "tetragon", tetragon_decoders.xml).
+     110000 (nivel 3, com full_log): TODO evento do Tetragon vira alerta, mesmo sem regra especifica.
+     As filhas tem nivel 3 ou mais: nenhuma esconde um evento que a 110000 mostraria (docs/REGRAS.md).
+     As regras por policy_name (110013, 110014, 110017, 110018) dependem de uma politica com esse nome
+     carregada no Tetragon; as de process_exec (110005 a 110016) nao dependem de politica. -->
+<group name="tetragon,honeypot,">
+  <rule id="110000" level="3">
+    <decoded_as>tetragon</decoded_as>
+    <description>Tetragon: evento.</description>
+  </rule>
+
+  <!-- Execucao na camada sacrificial (process_exec). Nivel 3 (era 2): com 2, abaixo do log_alert_level (3),
+       esta regra esconderia toda execucao em L2/L3 que a 110000 passou a mostrar. -->
+  <rule id="110005" level="3">
+    <if_sid>110000</if_sid>
+    <field name="process_exec.process.binary">\.+</field>
+    <field name="process_exec.process.ns.user.inum" type="pcre2" negate="yes">^4026531837(\.0+)?$</field>
+    <description>Execucao em L2/L3: $(process_exec.process.binary)</description>
+  </rule>
+  <rule id="110010" level="5">
+    <if_sid>110005</if_sid>
+    <field name="process_exec.process.binary" type="pcre2">/(curl|wget|tftp|nc|ncat|netcat|socat|scp|sftp)$</field>
+    <description>T1105 ferramenta de transferencia: $(process_exec.process.binary) $(process_exec.process.arguments)</description>
+    <group>t1105,</group>
+    <mitre><id>T1105</id></mitre>
+  </rule>
+  <rule id="110011" level="5">
+    <if_sid>110005</if_sid>
+    <field name="process_exec.process.binary" type="pcre2">/(docker|ctr|nerdctl|crictl|kubectl)$</field>
+    <description>T1613 cliente de conteineres em L2/L3: $(process_exec.process.arguments)</description>
+    <group>t1613,</group>
+    <mitre><id>T1613</id></mitre>
+  </rule>
+  <rule id="110016" level="10">
+    <if_sid>110011</if_sid>
+    <field name="process_exec.process.arguments" type="pcre2">(-v\s*/:|--volume[= ]/:|--privileged|--pid[= ]host|docker\.sock)</field>
+    <description>T1611 conteiner pedido com acesso ao host: $(process_exec.process.arguments)</description>
+    <group>t1611,</group>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <rule id="110012" level="7">
+    <if_sid>110005</if_sid>
+    <field name="process_exec.process.binary" type="pcre2">/runc$</field>
+    <field name="process_exec.process.arguments" type="pcre2">\bcreate\b</field>
+    <description>T1610 novo conteiner criado na camada sacrificial.</description>
+    <group>t1610,</group>
+    <mitre><id>T1610</id></mitre>
+  </rule>
+
+  <!-- Politicas kprobe -->
+  <rule id="110013" level="10">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^escape-mount$</field>
+    <description>T1611 escrita em arquivo sensivel do host a partir de L2/L3 ($(process_kprobe.process.binary), acao $(process_kprobe.action)).</description>
+    <group>t1611,</group>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <rule id="110014" level="10">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^mineracao-pool$</field>
+    <description>T1496 tentativa de conexao a pool de mineracao: $(process_kprobe.process.binary)</description>
+    <mitre><id>T1496</id></mitre>
+  </rule>
+  <rule id="110017" level="6">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^conexao-saida$</field>
+    <description>T1071 tentativa de saida de L2/L3: $(process_kprobe.process.binary)</description>
+    <mitre><id>T1071</id></mitre>
+  </rule>
+  <rule id="110018" level="14">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^host-armadilha$</field>
+    <description>Acesso aos arquivos do sensor em L1: $(process_kprobe.process.binary), acao $(process_kprobe.action)</description>
+  </rule>
+
+  <!-- Cadeia pelo docker.sock: T1105 -> T1613 -> T1610 -> T1611 -->
+  <rule id="110101" level="8" timeframe="600">
+    <if_sid>110011</if_sid>
+    <if_matched_group>t1105</if_matched_group>
+    <description>Cadeia 2/4: T1105 seguido de T1613.</description>
+    <group>cadeia2,</group>
+  </rule>
+  <!-- 13/11: fora do plano. Download seguido de pedido de conteiner com acesso ao host
+       (110016) tambem conta como etapa 2/4; antes a cadeia longa so seguia se houvesse
+       outro comando Docker (110101) no meio. Nivel 9, e nao 10: o Wazuh descarta a correlacao
+       quando o evento do grupo ja tem nivel >= ao da regra filha (110102 = 10). Ver RELATORIO, Passo 11. -->
+  <rule id="110105" level="9" timeframe="600">
+    <if_sid>110016</if_sid>
+    <if_matched_group>t1105</if_matched_group>
+    <description>Cadeia 2/4: T1105 seguido de pedido de conteiner com acesso ao host.</description>
+    <group>cadeia2,t1611,</group>
+  </rule>
+
+  <rule id="110102" level="10" timeframe="600">
+    <if_sid>110012</if_sid>
+    <if_matched_group>cadeia2</if_matched_group>
+    <description>Cadeia 3/4: T1105, T1613 e T1610.</description>
+    <group>cadeia3,t1610,</group>
+  </rule>
+  <rule id="110103" level="13" timeframe="600">
+    <if_sid>110013</if_sid>
+    <if_matched_group>cadeia3</if_matched_group>
+    <description>Cadeia completa: T1105, T1613, T1610 e T1611.</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <!-- Cadeia curta da API 2375: conteiner criado e escrita no host em 2 min -->
+  <rule id="110104" level="12" timeframe="120">
+    <if_sid>110013</if_sid>
+    <if_matched_group>t1610</if_matched_group>
+    <description>Escape pela API: T1610 seguido de T1611 em 2 min.</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+</group>

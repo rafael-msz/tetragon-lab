@@ -1,0 +1,41 @@
+#!/bin/bash
+# /usr/local/sbin/hp-rebuild-l2 (L1, root 755). Rebuild de L2 (host-falso):
+#  1. hp-export-l2 (artefatos)  2. recria o host-falso no IP_101 de /etc/hp/lab.env (01-host-falso.sh)
+#  2b. hp-l2-donos  3. pre-carga das 6 imagens (docker save, enviado pela API de L2)
+#  4. dockerd de L2 em --log-level=debug (log da API)  4b. isca SSH  4c. wget e c2.evil  5. conferencia.
+# Rode com systemd-run (demora alguns minutos):  systemd-run --unit=hp-rebuild-l2 --collect /usr/local/sbin/hp-rebuild-l2
+# O inode do user namespace de L2 muda (ou se repete): as regras nao dependem dele.
+set -euo pipefail
+. /etc/hp/lab.env 2>/dev/null || { echo "falta /etc/hp/lab.env "; exit 1; }
+grep -q '^[^#]*EDITE_AQUI' /etc/hp/lab.env && { echo "edite /etc/hp/lab.env: ainda ha EDITE_AQUI"; exit 1; }
+IP=$IP_101; IMGS="alpine:latest busybox:latest ubuntu:latest ubuntu:22.04 debian:latest docker:cli"
+S=/usr/local/lib/hp; t0=$(date +%s); log(){ echo "$(date -u +%T) [+$(( $(date +%s)-t0 ))s] $*"; }
+log "1/5 export"; /usr/local/sbin/hp-export-l2 || log "AVISO: export falhou (host-falso ausente?)"
+log "2/5 recria o host-falso"; bash "$S/01-host-falso.sh" "$IP" >/dev/null
+log "2b donos da rootfs de L2"; /usr/local/sbin/hp-l2-donos
+log "3/5 imagens (pela API de L2, em streaming: nao executa nada dentro de L2)"
+docker save $IMGS | curl -s -m 600 -X POST -H "Content-Type: application/x-tar" -T - "http://$IP:2375/images/load?quiet=1" | grep -o "Loaded image" | wc -l | xargs -I{} echo "  imagens carregadas: {}"
+log "4/5 dockerd de L2 em debug"
+docker exec host-falso grep -q -- '--log-level=debug' /etc/systemd/system/docker.service.d/isca.conf || {
+  docker exec host-falso sed -i 's#--tls=false#--tls=false --log-level=debug#' /etc/systemd/system/docker.service.d/isca.conf
+  docker exec host-falso sh -c 'systemctl daemon-reload && systemctl restart docker'; }
+for i in $(seq 1 60); do curl -s -m2 "http://$IP:2375/_ping" >/dev/null && break; sleep 2; done
+systemctl restart hp-l2-api-log
+log "4b isca SSH"; /usr/local/sbin/hp-isca-ssh --chaves; systemctl restart hp-l2-ssh-log
+log "4c wget e c2.evil em L2"
+WSHA=03530cc4b711b262700695a545a3494671e563ced8063c6f3f5f1d4595894f2c
+if [ -f "$S/debs/wget-l2.deb" ] && [ "$(sha256sum "$S/debs/wget-l2.deb" | cut -d' ' -f1)" = "$WSHA" ]; then
+  docker cp "$S/debs/wget-l2.deb" host-falso:/tmp/wget-l2.deb
+  docker exec host-falso bash -c 'dpkg -i /tmp/wget-l2.deb >/dev/null 2>&1; rm -f /tmp/wget-l2.deb'
+else log "AVISO: $S/debs/wget-l2.deb ausente ou hash errado; wget nao instalado em L2"; fi
+docker exec host-falso bash -c 'grep -q c2.evil /etc/hosts || echo "192.0.2.1 c2.evil" >> /etc/hosts'
+log "5/5 conferencia"
+echo "  _ping: $(curl -s -m3 http://$IP:2375/_ping)"
+echo "  imagens em L2: $(curl -s -m5 http://$IP:2375/images/json | grep -o '"RepoTags"' | wc -l)"
+echo "  debug: $(docker exec host-falso grep -c -- '--log-level=debug' /etc/systemd/system/docker.service.d/isca.conf)"
+echo "  hp-l2-api-log: $(systemctl is-active hp-l2-api-log)"
+echo "  ssh 2222: $(timeout 4 bash -c "exec 3<>/dev/tcp/$IP/2222; head -c 20 <&3" | tr -d '\r\n')"
+echo "  hp-l2-ssh-log: $(systemctl is-active hp-l2-ssh-log)"
+echo "  wget em L2: $(docker exec host-falso bash -c 'command -v wget || echo FALTA')"
+echo "  c2.evil em /etc/hosts: $(docker exec host-falso grep -c c2.evil /etc/hosts)"
+log "fim: $(( $(date +%s)-t0 )) s"

@@ -1,0 +1,54 @@
+# Fase B (21/11) -- periodo 2, versao PERSISTENTE do bloqueio do cliente docker em L2/L3
+# (kprobe em execve/execveat com Override; ver escape-mount-contencao-sys.yaml).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "cliente-docker-contencao-sys"
+spec:
+  kprobes:
+  - call: "sys_execve"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/docker"
+        - "/ctr"
+        - "/nerdctl"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_execveat"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/docker"
+        - "/ctr"
+        - "/nerdctl"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post

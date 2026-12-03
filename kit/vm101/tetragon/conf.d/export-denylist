@@ -1,0 +1,2 @@
+{"binary_regex":["^/var/ossec/"]}
+{"parent_binary_regex":["^/var/ossec/"]}

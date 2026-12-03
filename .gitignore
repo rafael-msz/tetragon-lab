@@ -26,3 +26,8 @@ Thumbs.db
 *.fdb_latexmk
 *.bbl
 *.blg
+
+# Lab do prototipo 3
+*.zip
+atacante-saida.jsonl
+recebidos.jsonl

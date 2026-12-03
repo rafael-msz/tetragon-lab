@@ -1,6 +1,6 @@
 # Protótipo 3 — Honeypot + correlação temporal
 
-**Status:** 🔜 planejado
+**Status:** ✅ feito, com mudanças em relação a este plano. Este é o plano escrito na época do protótipo 2. O lab que foi construído está no [README da raiz](../../../README.md).
 
 ## Objetivo
 Levar o lab para uma **VPS isolada** funcionando como **honeypot** (servidor isca) para estudar

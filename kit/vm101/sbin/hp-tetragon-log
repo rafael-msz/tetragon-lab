@@ -1,0 +1,9 @@
+#!/bin/bash
+# /usr/local/sbin/hp-tetragon-log (L1, root 755) -- 21/11. Chamado pelo hp-tetragon-log.service.
+# Copia o log do conteiner tetragon para /var/log/hp/tetragon-ctr.log em formato syslog
+# (program_name tetragon-ctr). O agente envia esse log ao Wazuh: mostra quando o Tetragon carrega ou descarrega
+# uma politica (exemplos de regra em kit/exemplos-regras: 110028 e 110029).
+H=$(hostname)
+docker logs -f --since 0s tetragon 2>&1 | while IFS= read -r l; do
+  printf '%s %s tetragon-ctr: %s\n' "$(date '+%b %e %H:%M:%S')" "$H" "$l"
+done >> /var/log/hp/tetragon-ctr.log

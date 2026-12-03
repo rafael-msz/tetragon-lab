@@ -1,0 +1,27 @@
+#!/bin/bash
+# /usr/local/sbin/hp-isca-ssh (L1, root 755) -- 21/11 (RELATORIO, Passo 24). Isca SSH de L2:
+# porta 22 do host-falso, publicada em IP_101:2222 (/etc/hp/lab.env).
+# Le as credenciais e o PermitRootLogin de /etc/hp/isca-ssh.conf (root 600) e aplica dentro de L2.
+#   sudo hp-isca-ssh            aplica credenciais e configuracao (use depois de editar o .conf)
+#   sudo hp-isca-ssh --chaves   tambem gera chaves de host novas (o hp-rebuild-l2 usa esta opcao: as da
+#                               imagem sao publicas, iguais em toda copia da nestybox, e denunciam a isca)
+# Pre-requisito: hp-l2-donos (sem ele o root de L2 nao escreve em /etc/ssh nem em /etc/shadow).
+# As senhas vao por stdin (chpasswd), nunca na linha de comando (o Tetragon registra os argumentos).
+set -euo pipefail
+CONF=/etc/hp/isca-ssh.conf; C=host-falso
+[ -r "$CONF" ] || { echo "hp-isca-ssh: falta $CONF"; exit 1; }
+PERMIT_ROOT_LOGIN=no; CREDENCIAIS=(); . "$CONF"
+case "$PERMIT_ROOT_LOGIN" in yes|no|prohibit-password) ;; *) echo "PERMIT_ROOT_LOGIN invalido"; exit 1;; esac
+[ ${#CREDENCIAIS[@]} -gt 0 ] || { echo "hp-isca-ssh: CREDENCIAIS vazio"; exit 1; }
+X(){ docker exec -i "$C" "$@"; }
+if [ "${1:-}" = "--chaves" ]; then X sh -c 'rm -f /etc/ssh/ssh_host_*key* && ssh-keygen -A >/dev/null'; fi
+# nome comum (sem "isca"): o atacante pode ler este arquivo
+printf 'PasswordAuthentication yes\nPermitRootLogin %s\nLogLevel VERBOSE\n' "$PERMIT_ROOT_LOGIN" \
+  | X sh -c 'cat > /etc/ssh/sshd_config.d/50-server.conf'
+for c in "${CREDENCIAIS[@]}"; do u=${c%%:*}
+  X id "$u" >/dev/null 2>&1 || X useradd -m -s /bin/bash "$u"; done
+printf '%s\n' "${CREDENCIAIS[@]}" | X chpasswd
+X sh -c "mkdir -p -m 755 /run/sshd && sshd -t"   # /run/sshd so existe depois do 1o start pelo systemd
+X systemctl enable -q ssh
+X systemctl restart ssh
+echo "hp-isca-ssh: ssh $(X systemctl is-active ssh); usuarios: $(printf '%s ' "${CREDENCIAIS[@]%%:*}"); PermitRootLogin $PERMIT_ROOT_LOGIN"

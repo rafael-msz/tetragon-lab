@@ -1,0 +1,32 @@
+<!-- /var/ossec/etc/rules/tetragon_rules_contencao.xml (manager). Eventos das politicas de contencao.
+     O nome faz o arquivo carregar depois de tetragon_rules.xml (if_sid 110000).
+     Dependem de politicas com estes nomes (exemplos em kit/exemplos-politicas/contencao):
+     - LSM (process_lsm): escape-mount-contencao, cliente-docker-contencao;
+     - kprobe em syscalls (process_kprobe): escape-mount-contencao-sys, cliente-docker-contencao-sys.
+     A 110027 (tetra tracingpolicy em L1) esta em kit/exemplos-regras. -->
+<group name="tetragon,honeypot,contencao,">
+  <rule id="110019" level="12">
+    <if_sid>110000</if_sid>
+    <field name="process_lsm.policy_name">^escape-mount-contencao$</field>
+    <description>T1611 escrita de escape BLOQUEADA pela contencao (LSM, EPERM).</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <rule id="110024" level="10">
+    <if_sid>110000</if_sid>
+    <field name="process_lsm.policy_name">^cliente-docker-contencao$</field>
+    <description>T1611 cliente docker BLOQUEADO em L2/L3 pela contencao (LSM).</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <rule id="110025" level="12">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^escape-mount-contencao-sys$</field>
+    <description>T1611 escrita de escape BLOQUEADA pela contencao (syscall, EPERM).</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+  <rule id="110026" level="10">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^cliente-docker-contencao-sys$</field>
+    <description>T1611 cliente docker BLOQUEADO em L2/L3 pela contencao (syscall).</description>
+    <mitre><id>T1611</id></mitre>
+  </rule>
+</group>

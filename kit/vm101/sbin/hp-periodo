@@ -1,0 +1,62 @@
+#!/bin/bash
+# /usr/local/sbin/hp-periodo (L1, root 755). Troca o periodo de coleta e liga/desliga o corte de sessao.
+# Trabalha com as PASTAS de politicas, nao com nomes fixos:
+#   /usr/local/lib/hp/contencao   politicas de contencao (as mesmas que a escalada automatica carrega)
+#   /usr/local/lib/hp/corte       politica(s) do corte de sessao
+# Depois de por ou tirar um .yaml numa delas: hp-politicas-hash.
+#   hp-periodo status            lista as politicas carregadas no Tetragon
+#   hp-periodo monitoramento     tira as politicas de contencao (repouso; padrao)
+#   hp-periodo contencao         carrega as politicas de contencao desde ja e as deixa no tetragon.tp.d
+#                                (como hp-contencao-<arquivo>.yaml), para voltarem depois de um reboot
+#   hp-periodo corte on|off|status
+#       on: carrega AO VIVO todo .yaml de /usr/local/lib/hp/corte (nunca no tp.d) e liga o respondedor
+#           hp-corte-sessao, que age sobre os eventos da politica CORTE_POLITICA do /etc/hp/lab.env
+#           (padrao: corte-sessao). Nao sobrevive a reboot nem ao restart do Tetragon.
+# Cada "tetra tracingpolicy add/delete" vira um evento do Tetragon (process_exec do tetra).
+set -u
+. /etc/hp/lab.env 2>/dev/null
+CORTE_POLITICA=${CORTE_POLITICA:-corte-sessao}
+TP=/etc/tetragon/tetragon.tp.d; CONT=/usr/local/lib/hp/contencao; CORTE=/usr/local/lib/hp/corte
+T="docker exec tetragon tetra --server-address unix:///var/run/tetragon/tetragon.sock"
+lista(){ $T tracingpolicy list | awk 'NR>1{print $2, $9}'; }
+carregada(){ lista | grep -q "^$1 "; }
+nome(){ awk '/^metadata:/{m=1;next} m&&/^[^ ]/{m=0} m&&/^ +name:/{v=$2; gsub(/["'\'']/,"",v); print v; exit}' "$1"; }
+nomes(){ for y in "$@"; do [ -f "$y" ] && nome "$y"; done | sort -u; }
+confere(){ /usr/local/sbin/hp-politicas-hash --conferir "$1" || { echo "hash nao confere em $1: rode hp-politicas-hash"; exit 1; }; }
+case "${1:-status}" in
+  status) lista ;;
+  monitoramento)
+    for p in $(nomes "$CONT"/*.yaml "$TP"/hp-contencao-*.yaml); do carregada "$p" && $T tracingpolicy delete "$p" >/dev/null; done
+    rm -f "$TP"/hp-contencao-*.yaml
+    lista ;;
+  contencao)
+    ls "$CONT"/*.yaml >/dev/null 2>&1 || { echo "AVISO: nenhuma politica em $CONT (veja kit/exemplos-politicas)"; exit 1; }
+    confere "$CONT"
+    for y in "$CONT"/*.yaml; do
+      d="$TP/hp-contencao-$(basename "$y")"; install -m 644 "$y" "$d"
+      carregada "$(nome "$y")" || $T tracingpolicy add "$d" >/dev/null
+    done
+    lista ;;
+  corte)
+    case "${2:-status}" in
+      on)
+        ls "$CORTE"/*.yaml >/dev/null 2>&1 || { echo "AVISO: nenhuma politica em $CORTE: o corte nao foi ligado (veja kit/exemplos-politicas)"; exit 1; }
+        confere "$CORTE"
+        docker exec tetragon mkdir -p /tmp/hp-corte
+        for y in "$CORTE"/*.yaml; do
+          docker cp "$y" "tetragon:/tmp/hp-corte/$(basename "$y")" >/dev/null
+          carregada "$(nome "$y")" || $T tracingpolicy add "/tmp/hp-corte/$(basename "$y")" >/dev/null
+        done
+        nomes "$CORTE"/*.yaml | grep -qx "$CORTE_POLITICA" || echo "AVISO: nenhuma politica de $CORTE se chama $CORTE_POLITICA (CORTE_POLITICA do lab.env): o respondedor nao vai cortar nada"
+        systemctl start hp-corte-sessao
+        echo "corte: ON (politica $CORTE_POLITICA=$(carregada "$CORTE_POLITICA" && echo carregada || echo FALTA), servico=$(systemctl is-active hp-corte-sessao))" ;;
+      off)
+        for p in $( (nomes "$CORTE"/*.yaml; echo "$CORTE_POLITICA") | sort -u); do carregada "$p" && $T tracingpolicy delete "$p" >/dev/null; done
+        systemctl stop hp-corte-sessao 2>/dev/null
+        echo "corte: OFF" ;;
+      status)
+        echo "corte: $(carregada "$CORTE_POLITICA" && echo ON || echo OFF) (politica $CORTE_POLITICA; servico=$(systemctl is-active hp-corte-sessao 2>/dev/null))" ;;
+      *) echo "uso: hp-periodo corte on|off|status"; exit 2 ;;
+    esac ;;
+  *) echo "uso: hp-periodo status|monitoramento|contencao|corte on|off|status"; exit 2 ;;
+esac

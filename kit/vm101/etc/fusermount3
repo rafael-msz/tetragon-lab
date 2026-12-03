@@ -1,0 +1,3 @@
+# Sysbox: sysbox-fs monta um FUSE por conteiner neste diretorio
+mount fstype=fuse -> /var/lib/sysboxfs/*/,
+umount /var/lib/sysboxfs/*/,

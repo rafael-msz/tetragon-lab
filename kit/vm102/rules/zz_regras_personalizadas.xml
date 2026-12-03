@@ -1,0 +1,57 @@
+<!-- /var/ossec/etc/rules/zz_regras_personalizadas.xml (manager, VM 102): AS SUAS REGRAS.
+     Este arquivo e seu: o guia o instala uma vez e nada do lab o sobrescreve depois.
+     O "zz_" no nome faz o Wazuh carrega-lo por ultimo (ordem alfabetica): assim o if_sid pode apontar
+     para qualquer regra do lab (110000, 110005...), que ja estara carregada.
+     Faixa de IDs livre para voce: 110301 a 110399 (a 110300, abaixo, e o marcador do atacante de teste).
+     Os IDs 110000-110299 sao do lab (ativos ou em kit/exemplos-regras): nao os reaproveite.
+
+     Depois de editar (VM 102):
+       sudo /var/ossec/bin/wazuh-analysisd -t && sudo systemctl restart wazuh-manager
+     Para testar uma regra sem atacar nada: docs/REGRAS.md, "Testar uma regra no wazuh-logtest".
+
+     Cuidados:
+     - Toda regra de evento do Tetragon e filha (if_sid) da 110000 ou de uma filha dela.
+     - Use nivel 3 ou mais. Uma filha com nivel 0, 1 ou 2 ESCONDE o evento (o Wazuh so grava alerta de nivel >= 3).
+     - Os campos do evento estao em docs/CAMPOS.md (ex.: process_exec.process.binary, process_kprobe.policy_name).
+
+     ===== MODELO 1: regra por nome de politica do Tetragon (policy_name) =====
+     Dispara quando chega um evento da SUA politica "minha-politica" (metadata.name do .yaml).
+     <rule id="110301" level="8">
+       <if_sid>110000</if_sid>
+       <field name="process_kprobe.policy_name">^minha-politica$</field>
+       <description>Minha politica: $(process_kprobe.process.binary) $(process_kprobe.process.arguments)</description>
+     </rule>
+
+     ===== MODELO 2: regra por binario e por argumento (process_exec, sem politica) =====
+     Filha da 110005 (execucao em L2/L3). Ex.: "chmod +x" de qualquer arquivo dentro da isca.
+     <rule id="110302" level="6">
+       <if_sid>110005</if_sid>
+       <field name="process_exec.process.binary" type="pcre2">/chmod$</field>
+       <field name="process_exec.process.arguments" type="pcre2">\+x\b</field>
+       <description>Arquivo tornado executavel em L2/L3: $(process_exec.process.arguments)</description>
+       <mitre><id>T1222</id></mitre>
+     </rule>
+
+     ===== MODELO 3: correlacao com timeframe =====
+     Dispara se, ate 300 s depois de um alerta do grupo "t1105" (ferramenta de download, 110010), vier
+     o MODELO 2 (110302). Para a correlacao funcionar, a regra anterior precisa ter o grupo indicado.
+     <rule id="110303" level="10" timeframe="300">
+       <if_sid>110302</if_sid>
+       <if_matched_group>t1105</if_matched_group>
+       <description>Download seguido de chmod +x em L2/L3 (em ate 5 min).</description>
+     </rule>
+     Variante por contagem: frequency="5" timeframe="60" com <if_matched_sid>110302</if_matched_sid>
+     dispara na 5a ocorrencia da 110302 em 60 s.
+-->
+<group name="personalizadas,">
+
+  <!-- Marcador do atacante de teste (kit/atacante/atacante.py): toda sessao comeca com
+       "/bin/echo hp-ataque=<perfil>-<id>". Nivel 3: nao esconde nada, so da um nome ao evento. -->
+  <rule id="110300" level="3">
+    <if_sid>110005</if_sid>
+    <field name="process_exec.process.binary" type="pcre2">/echo$</field>
+    <field name="process_exec.process.arguments" type="pcre2">^hp-ataque=</field>
+    <description>Marcador do atacante de teste: $(process_exec.process.arguments)</description>
+  </rule>
+
+</group>

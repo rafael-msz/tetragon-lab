@@ -1,0 +1,16 @@
+# /etc/systemd/system/hp-tetragon-log.service (L1) -- 21/11. Log do conteiner tetragon para o Wazuh.
+# Motivo: root em L1 pode descarregar politicas pelo socket gRPC sem o binario tetra (sem evento de exec);
+# o proprio Tetragon registra "Unloading sensor"/"Sensor unloaded", qualquer que seja o cliente
+# (regras de exemplo 110028 e 110029 em kit/exemplos-regras).
+[Unit]
+Description=Laboratorio honeypot: log do conteiner tetragon para o Wazuh
+After=docker.service
+Requires=docker.service
+
+[Service]
+ExecStart=/usr/local/sbin/hp-tetragon-log
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,174 +1,200 @@
 # tetragon-lab
 
-> Detecção e **contenção de _container escape_** em um servidor Docker com **eBPF / Cilium Tetragon**.
-> Projeto acadêmico (Sistemas de Informação) estruturado em três protótipos: **observar → conter → enganar**.
+> Detecção e contenção de ataques a contêineres com **eBPF (Cilium Tetragon)** e **Wazuh**, num **honeypot de alta interação**.
+> Projeto acadêmico em três protótipos: **observar → conter → enganar e correlacionar**.
 
-![status](https://img.shields.io/badge/status-em%20desenvolvimento-orange)
 ![tetragon](https://img.shields.io/badge/Cilium%20Tetragon-v1.7.0-blue)
-![runtime](https://img.shields.io/badge/runtime-Docker-blue)
+![wazuh](https://img.shields.io/badge/Wazuh-4.14.10-blue)
+![proxmox](https://img.shields.io/badge/Proxmox-validado%2003%2F12%2F2026-green)
+![virtualbox](https://img.shields.io/badge/VirtualBox-a%20testar-orange)
 ![mitre](https://img.shields.io/badge/MITRE%20ATT%26CK-Containers-red)
 
-> **Para quem lê:** a professora reproduz o lab pelo [Início rápido](#início-rápido); recrutadores
-> têm a visão de portfólio (arquitetura + decisões técnicas); pesquisadores encontram as políticas,
-> hooks e limites em [`policies/`](policies/) e [`docs/`](docs/).
-
----
-
 ## Sumário
-- [Objetivo](#objetivo)
+
+- [O problema](#o-problema)
+- [O que o lab faz](#o-que-o-lab-faz)
 - [Arquitetura](#arquitetura)
-- [Os três protótipos](#os-três-protótipos)
-- [Estrutura do repositório](#estrutura-do-repositório)
-- [Políticas](#políticas)
+- [Evolução: os três protótipos](#evolução-os-três-protótipos)
 - [Início rápido](#início-rápido)
-- [Como funciona a contenção](#como-funciona-a-contenção)
-- [Bases teóricas (frameworks)](#bases-teóricas-frameworks)
-- [⚠️ Avisos de segurança](#️-avisos-de-segurança)
-- [Licença](#licença)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Documentação](#documentação)
+- [Resultados](#resultados)
+- [Limitações e trabalhos futuros](#limitações-e-trabalhos-futuros)
+- [Avisos de segurança](#avisos-de-segurança)
 
----
+## O problema
 
-## Objetivo
+Servidores Docker expostos são atacados o tempo todo: senha fraca no SSH, API do Docker aberta, download de mineradores, fuga do contêiner para o host (*container escape*). Os logs comuns mostram pouco. O log do SSH registra o login, mas não o que foi digitado, e um comando escondido em base64 passa sem deixar rastro.
 
-Usar o **Tetragon** (sensor de runtime baseado em **eBPF**) para **detectar** e depois **conter**
-tentativas de *container escape* — quando um processo foge do isolamento do contêiner e alcança o host —
-em um servidor **Docker**, sem Kubernetes.
+O **eBPF** permite observar e bloquear essas ações **dentro do kernel**, no momento em que acontecem, sem instalar nada nos contêineres. Mas o eBPF decide evento a evento, sem memória. Para reconhecer uma **sequência** de passos (login, depois Docker, depois fuga), é preciso uma camada de correlação. Este projeto junta as duas.
 
-Ideia central: a **mesma política** que *observa* um comportamento passa a *contê-lo* apenas trocando a
-ação (`Post` → `Sigkill`/`Override`). Detecção e contenção compartilham o mesmo filtro no kernel.
+## O que o lab faz
+
+Uma **isca** finge ser um servidor Docker mal configurado: SSH com senha fraca e a API do Docker sem senha. O atacante entra, e **os comandos rodam de verdade**. Tudo é observado em dois níveis:
+
+- **Cilium Tetragon v1.7.0 (eBPF):** vê cada programa executado no kernel e sabe de que camada ele veio: o servidor (L1), a isca (L2) ou um contêiner criado pelo atacante (L3). Com políticas, também mata processos (`Sigkill`) ou nega chamadas (`Override`) na hora.
+- **Wazuh 4.14.10:** transforma os eventos em alertas, reconhece **cadeias** de ataque no tempo e reage:
+  - **escalada:** carrega a contenção no Tetragon ao vivo;
+  - **corte de sessão:** derruba a sessão SSH que tentou baixar um programa;
+  - **webhook:** envia os alertas graves para fora.
+
+São três máquinas: **VM 101** (honeypot), **VM 102** (Wazuh) e o **atacante** de teste.
 
 ## Arquitetura
 
-![Arquitetura Tetragon](docs/arquitetura.png)
+```mermaid
+flowchart LR
+  ATK["Atacante<br/>atacante.py"]
+  subgraph V101["VM 101 - servidor (L1)"]
+    ISCA["Isca (L2)<br/>sshd real + Docker<br/>contêiner Sysbox"]
+    L3["Contêineres<br/>do atacante (L3)"]
+    TET["Tetragon<br/>eBPF no kernel"]
+    AGT["Agente Wazuh"]
+    ISCA -.cria.-> L3
+    TET -.observa e bloqueia.-> ISCA
+    TET -.observa e bloqueia.-> L3
+    TET -.eventos JSON.-> AGT
+  end
+  subgraph V102["VM 102 - Wazuh"]
+    MGR["Manager<br/>regras e correlação"]
+    PNL["Indexer + painel"]
+    REC["Receptor de webhook"]
+  end
+  ATK -- "SSH 2222 / API 2375" --> ISCA
+  AGT -- "1514/tcp" --> MGR
+  MGR -- "Active Response: escalada" --> AGT
+  MGR --> PNL
+  MGR -- "webhook" --> REC
+```
 
-O Tetragon anexa programas eBPF a *hooks* do kernel (execução, arquivos, rede, namespaces, credenciais),
-coleta os eventos por *ring buffer*/mapas, enriquece com a identidade do contêiner e exporta como
-**Events / Logs / Métricas / Traces**. As políticas (`TracingPolicy`) decidem **no kernel**, de forma
-**síncrona**, podendo devolver uma ação ao syscall (contenção).
+Os diagramas completos ficam em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md): todas as portas, o papel de cada componente, como o Tetragon usa o eBPF (ganchos, mapas, kernel e espaço do usuário), o caminho de um evento, a escalada, o corte e o webhook.
 
-## Os três protótipos
+## Evolução: os três protótipos
 
-| # | Protótipo | O que faz | Detalhes |
-|---|-----------|-----------|----------|
-| 1 | **Observabilidade** | Ver processos, arquivos e rede de todos os contêineres a partir do host | [`docs/prototipo-1-observabilidade.md`](docs/prototipo-1-observabilidade.md) |
-| 2 | **Contenção** | Barrar (`Override`) ou encerrar (`Sigkill`) a atividade maliciosa | [`docs/prototipo-2-contencao.md`](docs/prototipo-2-contencao.md) |
-| 3 | **Honeypot** | Servidor isca em VPS isolada | [`docs/prototipo-3-honeypot.md`](docs/prototipo-3-honeypot.md) |
+| # | Protótipo | Pergunta | O que entregou | Onde está |
+|---|---|---|---|---|
+| 1 | **Observabilidade** | O que dá para ver de um contêiner a partir do host? | Processos, arquivos e rede de todos os contêineres, com o Tetragon num servidor Docker | [`historico/prototipos-1-e-2`](historico/prototipos-1-e-2/README.md) |
+| 2 | **Contenção** | Dá para barrar o ataque no kernel? | 9 políticas por técnica MITRE; a cadeia de escape pelo `docker.sock` morre no `execve` (`Sigkill`, código 137) | [`historico/prototipos-1-e-2`](historico/prototipos-1-e-2/README.md) |
+| 3 | **Honeypot + correlação** | E uma sequência de passos, com um atacante de verdade? | Isca de alta interação, Wazuh com cadeias no tempo, escalada automática, corte de sessão em ~80 ms e webhook | **esta raiz** |
 
-> O status e os detalhes de cada etapa vivem no respectivo arquivo em `docs/` — assim este README
-> permanece estável enquanto o projeto evolui.
+O protótipo 2 mostrou o limite do eBPF: ele decide por evento e não sabe o que aconteceu antes. O protótipo 3 acrescenta o Wazuh para correlacionar no tempo e reagir, e a isca para ter um atacante real a observar. Os slides das entregas anteriores estão em [`historico/prototipos-1-e-2/slides/`](historico/prototipos-1-e-2/slides/).
+
+## Início rápido
+
+O lab inteiro leva **~5 h** no Proxmox, em 8 fases com snapshot no fim de cada uma. O guia foi escrito para quem nunca usou máquina virtual nem terminal Linux.
+
+**Precisa de:**
+- um **Proxmox VE 9** (8 GB de RAM, 128 GB de disco, cabo de rede) **ou** um **VirtualBox 7** num PC com 16 GB de RAM;
+- um **Windows 10 ou 11** com PowerShell e OpenSSH;
+- internet.
+
+**Passos:**
+
+1. Baixe o repositório para a **Área de Trabalho**, numa pasta chamada `Honeypot-Lab-Local`. Os blocos do guia procuram a pasta por esse nome.
+   ```powershell
+   git clone https://github.com/rafael-msz/tetragon-lab.git (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Honeypot-Lab-Local')
+   ```
+2. Preencha o [`kit/lab.env`](kit/lab.env): a plataforma, os IPs e os nomes do seu lab. É o único arquivo que você edita.
+3. Siga o [`GUIA_INSTALACAO.md`](GUIA_INSTALACAO.md): a **Parte 0A** (Proxmox) **ou** a **0B** (VirtualBox), e depois as **Fases 1 a 8**.
+
+| Fase | O que instala | Aceite |
+|---|---|---|
+| 1 | chave SSH, `lab.env`, ISOs e hashes | `KIT_OK` e os hashes conferem |
+| 2 | VM 102 com o Wazuh 4.14.10 | `Installation finished` |
+| 3 | VM 101: kernel 7.0.0-42, Docker, Sysbox, agente | `0 165536 65536` (o root do contêiner não é o root da VM) |
+| 4 | Tetragon (sem políticas) e a isca | `_ping: OK`, `L2_OK` |
+| 5 | regras do Wazuh e o agente ligado | `id: '110010'` no `wazuh-logtest` |
+| 6 | o atacante | o perfil A roda e aparece no painel |
+| 7 | escalada, webhook e corte | 4 políticas carregadas, `"caminho": "/wazuh"`, `SESSAO CAIU` |
+| 8 | validação e snapshot "ouro" | `hp-verifica-l1`: 38 OK |
+
+**Com o lab pronto,** para ver um ataque:
+
+```bash
+# no atacante
+python3 ~/atacante.py --perfil A                         # reconhecimento e persistência
+python3 ~/atacante.py --perfil B --variante ofuscada     # download escondido em base64
+```
+
+Depois, no painel do Wazuh, procure `rule.id:110040` (login na isca), `rule.id:110300` (o marcador do ataque) e `rule.id:110010` (o `wget`, inclusive o escondido). O roteiro completo está em [`docs/TESTES.md`](docs/TESTES.md).
 
 ## Estrutura do repositório
 
 ```
 tetragon-lab/
-├── README.md                  # visão geral (este arquivo)
-├── LICENSE
-├── .gitignore
-├── docs/                      # um arquivo por protótipo + diagramas e relatório
-│   ├── arquitetura.png
-│   ├── sincrono.png
-│   ├── prototipo-1-observabilidade.md
-│   ├── prototipo-2-contencao.md
-│   └── prototipo-3-honeypot.md
-├── policies/                  # TracingPolicies por tática MITRE
-│   ├── README.md              # catálogo (gerado automaticamente) + convenções
-│   ├── _template.yaml         # modelo para novas políticas
-│   └── <tatica>/...
-└── scripts/                   # runbooks executáveis
-    ├── 01-instalar.sh
-    ├── 02-sincronizar-policies.sh   # sync com pré-check anti-crash
-    ├── 03-lab.sh
-    ├── 04-simular-ataques.sh
-    ├── 05-modo.sh                   # troca monitor<->enforce por comando (sem editar YAML)
-    ├── gerar-catalogo.sh            # gera a tabela do catálogo a partir das políticas
-    └── filtro.jq
+├── README.md                    este arquivo
+├── GUIA_INSTALACAO.md           o passo a passo do zero (Proxmox e VirtualBox)
+├── docs/
+│   ├── ARQUITETURA.md           diagramas: máquinas, portas, eBPF, fluxos de resposta
+│   ├── RELATORIO_EXPERIMENTOS.md  testes, medições e evidências
+│   ├── TESTES.md                como rodar cada teste e o que esperar
+│   ├── OPERACAO.md              o dia a dia: políticas, escalada, corte, webhook
+│   ├── REGRAS.md                cada regra do Wazuh e do que ela depende
+│   ├── CAMPOS.md                os campos dos eventos e como filtrar no painel
+│   ├── PROBLEMAS.md             erros conhecidos e a solução
+│   └── GLOSSARIO.md             as palavras novas
+├── kit/                         configurações prontas para replicar
+│   ├── lab.env                  o único arquivo que você edita
+│   ├── vm101/                   honeypot: Tetragon, isca, agente, scripts hp-*
+│   ├── vm102/                   Wazuh: regras, decoders, integração, receptor
+│   ├── atacante/                atacante.py (perfis A e B)
+│   ├── exemplos-politicas/      TracingPolicies de exemplo: contenção, corte, escape, rede
+│   ├── exemplos-regras/         regras do Wazuh de exemplo
+│   └── MANIFEST.sha256          hashes do kit
+├── scripts/                     utilitários do Windows e dos testes
+└── historico/
+    └── prototipos-1-e-2/        políticas, scripts, docs e slides das entregas anteriores
 ```
 
-## Políticas
+**Onde está cada tipo de código:**
+- **Programas eBPF:** as políticas `TracingPolicy` (YAML) que o Tetragon compila em programas BPF. Exemplos em [`kit/exemplos-politicas/`](kit/exemplos-politicas/README.md); as do protótipo 2 ficam em [`historico/prototipos-1-e-2/policies/`](historico/prototipos-1-e-2/policies/).
+- **Controle em espaço do usuário:** o respondedor do corte ([`kit/vm101/sbin/hp-corte-sessao`](kit/vm101/sbin/hp-corte-sessao)), a escalada ([`kit/vm101/ar-bin/hp-escalada-contencao.sh`](kit/vm101/ar-bin/hp-escalada-contencao.sh)) e o controle de períodos ([`kit/vm101/sbin/hp-periodo`](kit/vm101/sbin/hp-periodo)).
+- **Correlação:** as regras do Wazuh em [`kit/vm102/rules/`](kit/vm102/rules/).
+- **Automação:** os scripts `hp-*` da VM 101, o [`atacante.py`](kit/atacante/atacante.py) e os utilitários em [`scripts/`](scripts/).
 
-As `TracingPolicy` ficam em [`policies/`](policies/), **uma por técnica do MITRE ATT&CK**, organizadas
-em pastas por tática. O **catálogo completo é gerado automaticamente** (nome, técnica, hook) — veja
-[`policies/README.md`](policies/README.md) e [como adicionar uma política](policies/README.md#como-adicionar-uma-política).
+## Documentação
 
-> A tabela do catálogo não é mantida à mão: após criar/editar um `.yaml`, rode
-> `bash scripts/gerar-catalogo.sh`.
+| Para | Leia |
+|---|---|
+| entender o lab | [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) |
+| instalar | [`GUIA_INSTALACAO.md`](GUIA_INSTALACAO.md), com [`docs/PROBLEMAS.md`](docs/PROBLEMAS.md) e [`docs/GLOSSARIO.md`](docs/GLOSSARIO.md) ao lado |
+| testar e demonstrar | [`docs/TESTES.md`](docs/TESTES.md) |
+| operar e escrever políticas e regras | [`docs/OPERACAO.md`](docs/OPERACAO.md), [`kit/exemplos-politicas/README.md`](kit/exemplos-politicas/README.md), [`docs/REGRAS.md`](docs/REGRAS.md), [`docs/CAMPOS.md`](docs/CAMPOS.md) |
+| ver os resultados | [`docs/RELATORIO_EXPERIMENTOS.md`](docs/RELATORIO_EXPERIMENTOS.md) |
 
-## Início rápido
+## Resultados
 
-> Testado em **Ubuntu Server** · Docker · **Tetragon v1.7.0**. Rode apenas em VM/VPS isolada (ver avisos).
+Resumo do [relatório de experimentos](docs/RELATORIO_EXPERIMENTOS.md):
 
-```bash
-git clone https://github.com/rafael-msz/tetragon-lab.git
-cd tetragon-lab
+| Medida | Resultado |
+|---|---|
+| Reconstrução do zero no Proxmox, só pelo guia | concluída em 03/12/2026, todas as fases aceitas |
+| Criação da isca | 57 s |
+| Escalada (cadeia → 4 políticas de contenção carregadas no kernel) | funcionou; ~12 s na validação de 23/11 |
+| Corte de sessão (`wget` e variante ofuscada em base64) | 4/4 na reconstrução; 20/20 na validação de 23/11 |
+| Latência do corte, lado do servidor (N = 100) | mediana 80 ms, p95 148 ms |
+| Webhook (alerta → receptor) | ~1,4 s |
+| Eventos descartados pelo Wazuh | 0 em 105 005 |
 
-sudo bash scripts/01-instalar.sh             # Docker + Tetragon
-sudo bash scripts/02-sincronizar-policies.sh # carrega as políticas (com pré-check)
-sudo bash scripts/03-lab.sh create           # sobe os contêineres-alvo
+## Limitações e trabalhos futuros
 
-# Terminal A — observar ao vivo:
-sudo tail -n0 -f /var/log/tetragon/tetragon.log | jq -rc -f scripts/filtro.jq
-# Terminal B — simular ataques (detalhes no doc do protótipo 2):
-sudo bash scripts/04-simular-ataques.sh
+- **VirtualBox:** o guia tem a Parte 0B, mas ela ainda não foi executada. É o próximo teste.
+- **A isca tem saída de rede** e, no Proxmox, fica visível na rede de casa. Um firewall para a isca e a quarentena automática existiram numa versão anterior e foram tirados para simplificar a reprodução.
+- **O primeiro passo de uma cadeia passa:** a escalada reage depois do evento. Para bloquear desde o início, carregue a contenção antes (`hp-periodo contencao`).
+- **Volume:** todo evento do Tetragon vira alerta no Wazuh. Filtrar no kernel e no agente é o próximo ajuste.
+- **Próximos passos:** levar a isca a uma VPS com tráfego real, escrever políticas de rede e arquivos para o honeypot, e medir o custo de CPU do Tetragon com e sem políticas.
 
-# (opcional) ligar a contenção de uma política na hora, sem editar o YAML:
-sudo bash scripts/05-modo.sh escape-docker-sock enforce
-```
+## Avisos de segurança
 
-## Como funciona a contenção
+- As únicas credenciais escritas no repositório são as **da isca** (`admin/admin`, `root/123456`). São **fracas de propósito**. Nunca as reaproveite.
+- O `kit/lab.env` do repositório é um **modelo** (`EDITE_AQUI`). Não faça commit do seu `lab.env` preenchido. Para o Git ignorar as suas mudanças: `git update-index --skip-worktree kit/lab.env`.
+- A isca roda os comandos do atacante de verdade. Use o lab só numa rede sua ou isolada, e desligue a VM 101 quando não estiver usando.
+- Não faça commit de logs nem de evidências: eles têm dados das máquinas (o `.gitignore` já bloqueia os mais comuns).
 
-- **Síncrona (no kernel, Tetragon):** decide no instante do evento — `Override` (nega a chamada,
-  processo segue vivo) ou `Sigkill` (encerra o processo). **Previne**, mas só enxerga o evento atual
-  e a linhagem pai→filho; **não** correlaciona uma sequência de N etapas no tempo.
-- **Assíncrona (fora do kernel, ex. Wazuh):** reage depois, com estado e janela de tempo
-  (`"se A e depois B em N min, então contenha"`). É a **correlação temporal** — tema do protótipo 3.
+## Para quem mantém o repositório
 
-![Síncrono](docs/sincrono.png)
+Depois de mudar arquivos em `kit/` ou `scripts/`, rode `bash scripts/verifica-pasta.sh --gerar` (Git Bash ou Linux). Ele regera os `MANIFEST.sha256` e lista os arquivos órfãos, as referências quebradas e os fins de linha do Windows, que devem vir vazios. O `.gitattributes` mantém os arquivos em LF, que é o que as VMs Linux esperam.
 
-### Modos de política — ligar a contenção na hora, sem editar o YAML
+## Licença e autores
 
-Cada técnica é **um único YAML**. A troca entre observar e conter usa o recurso **nativo** de modo
-do Tetragon (opção `policy-mode` + `tetra tracingpolicy set-mode`), não cópias de arquivo por modo:
-
-| Modo | O que faz |
-|------|-----------|
-| `monitor` | ações de contenção **elididas** (só conta `NMONITOR`) → observação |
-| `enforce` | ações (`Override`/`Sigkill`) **executadas** → contenção |
-| `monitor_only` | política sem ação de contenção (só `Post`) — não pode ir a `enforce` |
-
-Políticas com ação de contenção (ex.: `escape-docker-sock`, `escape-mount`) carregam em `monitor`
-por padrão (`spec.options: policy-mode`). Para alternar na apresentação:
-
-```bash
-sudo bash scripts/05-modo.sh escape-docker-sock enforce   # liga a contenção
-sudo bash scripts/05-modo.sh escape-docker-sock monitor   # volta a observar
-sudo bash scripts/05-modo.sh list                         # vê o modo de cada política
-```
-
-> Adicionar uma técnica = criar **um** arquivo (copie `policies/_template.yaml`) e rodar
-> `bash scripts/gerar-catalogo.sh`. README, catálogo e scripts se ajustam sozinhos.
-
-## Bases teóricas (frameworks)
-
-| Camada | Frameworks |
-|--------|-----------|
-| Modelagem de ataque | **MITRE ATT&CK (Containers)**, **Cyber Kill Chain** (Lockheed Martin), MITRE D3FEND, Unified Kill Chain |
-| Segurança de contêiner | **NIST SP 800-190**, **CIS Docker Benchmark**, OWASP Docker Top 10, CNCF Cloud Native Security |
-| Detecção / monitoramento | **NIST SP 800-94** (IDS/IPS), NIST SP 800-137 (monitoramento contínuo) |
-| Deception (protótipo 3) | **MITRE Engage** |
-
-## ⚠️ Avisos de segurança
-
-- Os contêineres do laboratório são **inseguros de propósito** (expõem `docker.sock`, rodam
-  `--privileged`). **Use somente em VM/VPS isolada** e remova-os após os testes.
-- **Nunca** baixe mineradores reais: a simulação de *cryptomining* usa apenas carga de CPU benigna.
-- Arquivos de evidência (`evidencia-*.json`, logs) podem conter **dados do host** — estão no
-  `.gitignore` e **não devem** ser commitados.
-- Em VPS, **não exponha** as portas de métricas/observabilidade (2112/9090/3000) à internet.
-
-## Licença
-
-Ver [`LICENSE`](LICENSE).
-
----
-
-*Autores: Rafael e Ronnald — projeto acadêmico de Sistemas de Informação.*
+GPL-3.0, ver [`LICENSE`](LICENSE). O `kit/vm102/wazuh-install.sh-4.14.10` é o instalador oficial do Wazuh (GPL-2.0), guardado na versão usada. Autores: Rafael e Ronnald, projeto acadêmico.

@@ -1,0 +1,73 @@
+# Passo 27 (22/11) -- corte de sessao SSH: Sigkill no exec de wget/curl (e busybox) dentro de uma
+# sessao SSH de L2. Base: o padrao de cliente-docker-contencao-sys.yaml (kprobe em sys_execve/execveat).
+#
+# Escopo: matchBinaries In ["/usr/sbin/sshd"] com followChildren -> so descendentes de um sshd.
+#   - O sshd administrativo de L1 tambem e /usr/sbin/sshd, mas e host_ns: excluido por matchNamespaces.
+#   - "docker exec host-falso curl" (conferencia do lab) nao e descendente de sshd (pai = containerd-shim):
+#     nao casa, nao e morto. L3 (conteineres) tambem nao descende do sshd de L2: nao casa.
+#
+# matchNamespaces User NotIn host_ns (4026531837): nunca mata processos de L1.
+# Acao: Sigkill mata o exec do download; Post emite o evento (com process.parent e, se habilitado,
+#   process.ancestors) para o respondedor hp-corte-sessao cortar a sessao inteira.
+# Como usar: copie para /usr/local/lib/hp/corte/, rode hp-politicas-hash e "hp-periodo corte on"
+# (carga ao vivo, nunca no tp.d: nao sobrevive a reboot nem ao restart do Tetragon). README.md desta pasta.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "corte-sessao"
+spec:
+  kprobes:
+  - call: "sys_execve"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values:
+        - "/usr/sbin/sshd"
+        followChildren: true
+      matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/wget"
+        - "/curl"
+        - "/busybox"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Sigkill
+      - action: Post
+  - call: "sys_execveat"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values:
+        - "/usr/sbin/sshd"
+        followChildren: true
+      matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/wget"
+        - "/curl"
+        - "/busybox"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Sigkill
+      - action: Post

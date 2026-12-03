@@ -1,0 +1,14 @@
+[Unit]
+# Respondedor do corte de sessao SSH. Ligado e desligado pelo "hp-periodo corte on|off".
+Description=Laboratorio honeypot: respondedor do corte de sessao (Tetragon -> SIGKILL do sshd da sessao de L2)
+After=docker.service tetragon.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/hp-corte-sessao
+Restart=always
+RestartSec=2
+# so le o stream gRPC e manda SIGKILL; nao precisa de rede nem de escrita fora de /var/log/hp
+Nice=-5
+# Sem [Install] de proposito: nao se habilita no boot. Ligado/desligado so por "hp-periodo corte on|off".
