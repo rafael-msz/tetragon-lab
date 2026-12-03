@@ -1,0 +1,251 @@
+# Fase B (21/11) -- periodo 2 (contencao), versao PERSISTENTE: kprobes em syscalls com Override.
+# Na v1.7.0, os hooks BPF-LSM nao sobrevivem a um SIGKILL do Tetragon (os trampolins somem),
+# mas os kprobes ficam (keep-sensors-on-exit + bpffs do host). Estas syscalls estao em
+# /sys/kernel/debug/error_injection/list (kernel 7.0.0-42).
+# Limite: casa o caminho como passado pelo processo (Postfix). Caminho relativo
+# (cd /hostroot/etc; echo x >> crontab) escapa desta versao; a versao LSM (escape-mount-contencao)
+# resolve o caminho e cobre esse caso enquanto o Tetragon estiver vivo. Use as duas juntas.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "escape-mount-contencao-sys"
+spec:
+  kprobes:
+  - call: "sys_openat"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    - index: 2
+      type: "int"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      - index: 2
+        operator: "Mask"
+        values:
+        - "3"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_open"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    - index: 1
+      type: "int"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      - index: 1
+        operator: "Mask"
+        values:
+        - "3"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_creat"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_openat2"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_truncate"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_rename"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_renameat"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "int"
+    - index: 2
+      type: "int"
+    - index: 3
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 3
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post
+  - call: "sys_renameat2"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "int"
+    - index: 2
+      type: "int"
+    - index: 3
+      type: "string"
+    selectors:
+    - matchArgs:
+      - index: 3
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post

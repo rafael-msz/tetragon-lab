@@ -1,0 +1,50 @@
+# Fase B (21/11) -- host-armadilha em Sigkill (depois da calibracao: de 12 a 21/11, todos os disparos
+# da 110018 foram acoes administrativas; nenhum processo do sistema). Mesmo nome da versao Post,
+# para trocar uma pela outra (hp-periodo armadilha sigkill|post).
+# Excecoes (NotIn): o Tetragon, os daemons do agente Wazuh e o systemd (PID 1: mata-lo derruba a VM).
+# ATENCAO (testado em 21/11): o matchBinaries compara o binario EXECUTADO pelo kernel. Num script com
+# shebang, e o interpretador (/usr/bin/bash, /usr/bin/dash), nao o caminho do script. Por isso
+# scripts (wazuh-control, scripts de Active Response) nao podem ser excecao: eles nao devem tocar nos
+# diretorios protegidos. O hp-pausa-isca.sh passou a registrar em /var/log/hp/active-response.log.
+# O restart.sh do Wazuh (agent reload pedido pelo manager) escreve em /var/ossec/logs e morre:
+# com a armadilha armada, nao ha reload remoto do agente (manutencao so por rebuild).
+# followChildren com NotIn nao excluiu o proprio binario da lista no teste; nao usar.
+# Manutencao com a armadilha armada: "tetra tracingpolicy delete host-armadilha" (nao le arquivo),
+# mexer, e recarregar. (versao local: sem quarentena; a 110027 so alerta).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "host-armadilha"
+spec:
+  kprobes:
+  - call: "security_file_permission"
+    syscall: false
+    args:
+    - index: 0
+      type: "file"
+    - index: 1
+      type: "int"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Prefix"
+        values:
+        - "/etc/tetragon"
+        - "/var/log/tetragon"
+        - "/var/ossec/etc"
+        - "/var/ossec/logs"
+      matchBinaries:
+      - operator: "NotIn"
+        values:
+        - "/usr/bin/tetragon"
+        - "/var/ossec/bin/wazuh-agentd"
+        - "/var/ossec/bin/wazuh-logcollector"
+        - "/var/ossec/bin/wazuh-syscheckd"
+        - "/var/ossec/bin/wazuh-execd"
+        - "/var/ossec/bin/wazuh-modulesd"
+        - "/usr/lib/systemd/systemd"
+      matchActions:
+      - action: Sigkill
+      - action: Post
+        rateLimit: "1m"
+        rateLimitScope: "process"

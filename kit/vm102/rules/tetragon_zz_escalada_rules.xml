@@ -1,0 +1,57 @@
+<!-- /var/ossec/etc/rules/tetragon_zz_escalada_rules.xml (manager). Correlacao entre fontes e escalada automatica.
+     O nome faz o arquivo carregar por ultimo: as regras daqui sao filhas de regras de isca_ssh_rules.xml e
+     tetragon_rules.xml e nao podem passar na frente das cadeias.
+     Gatilhos da escalada (bloco <active-response> hp-escalada no ossec.conf do manager): 110041, 110042, 110103, 110104. -->
+<group name="tetragon,honeypot,escalada,">
+  <!-- Login aceito na isca SSH (110040) seguido de cliente de conteineres em L2 em ate 10 min.
+       Nivel 7: entre irmas, o Wazuh testa primeiro as de nivel mais alto. Com nivel maior, a 110041 passava na frente
+       da 110101 (8) e da 110016 (10) e escondia a cadeia longa numa sessao SSH. -->
+  <rule id="110041" level="7" timeframe="600" ignore="120">
+    <!-- so filha da 110011: como filha da 110016, o ignore da 110041 fazia o docker run -v cair para a 110011 e perder a 110016 -->
+    <if_sid>110011</if_sid>
+    <if_matched_group>isca_ssh_login</if_matched_group>
+    <description>Cadeia SSH: login na isca SSH seguido de cliente de conteineres em L2: $(process_exec.process.arguments)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1613</id>
+    </mitre>
+    <group>cadeia_ssh,</group>
+  </rule>
+  <!-- Ordem inversa: com "ssh usuario@isca 'comando'" (tipico de robo), o evento do Tetragon chega ao manager ANTES
+       da linha do sshd (o caminho journal de L2 -> arquivo -> agente e mais lento). A 110041 nao ve o login;
+       esta regra pega o login que chega ate 30 s depois. -->
+  <rule id="110042" level="13" timeframe="30">
+    <if_sid>110040</if_sid>
+    <if_matched_group>t1613</if_matched_group>
+    <description>Cadeia SSH: login na isca SSH com uso de cliente de conteineres em L2 no mesmo instante (comando direto pelo SSH)</description>
+    <mitre>
+      <id>T1078</id>
+      <id>T1613</id>
+    </mitre>
+    <group>cadeia_ssh,</group>
+  </rule>
+
+  <!-- A escalada carregou uma politica: "tetra tracingpolicy add /tmp/hp-contencao/<arquivo>.yaml", o caminho que
+       a AR hp-escalada-contencao.sh usa para TODO .yaml de /usr/local/lib/hp/contencao.
+       Filha direta da 110000 (a 110027, que era a mae, esta em kit/exemplos-regras). -->
+  <rule id="110032" level="12">
+    <if_sid>110000</if_sid>
+    <field name="process_exec.process.binary">^/usr/bin/tetra$</field>
+    <field name="process_exec.process.arguments" type="pcre2">\btracingpolicy\s+add\s+/tmp/hp-contencao/[A-Za-z0-9_.-]+\.yaml$</field>
+    <description>Contencao carregada no Tetragon pela escalada automatica: $(process_exec.process.arguments)</description>
+    <group>hp_escalada,</group>
+  </rule>
+
+  <!-- Registro da AR (agente: /var/log/hp/active-response.log) -->
+  <rule id="110033" level="10">
+    <program_name>^hp-escalada$</program_name>
+    <description>Escalada automatica: a Active Response rodou no honeypot.</description>
+    <group>hp_escalada,</group>
+  </rule>
+  <rule id="110035" level="12">
+    <if_sid>110033</if_sid>
+    <match>ERRO:</match>
+    <description>Escalada automatica FALHOU (hash ou carga da politica).</description>
+    <group>hp_escalada,</group>
+  </rule>
+</group>

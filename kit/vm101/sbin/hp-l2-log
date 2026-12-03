@@ -1,0 +1,23 @@
+#!/bin/bash
+# /usr/local/sbin/hp-l2-log (L1, root 755) -- 22/11 (RELATORIO, Passo 25.2). Segue o journal de L2 para um
+# arquivo lido pelo agente Wazuh. Usado pelo hp-l2-api-log.service (A5) e pelo hp-l2-ssh-log.service.
+#   hp-l2-log <arquivo> <filtro do journalctl...>    ex.: hp-l2-log /var/log/hp/l2-ssh.log -t sshd -o short
+#   hp-l2-log --conferir                             sai 1 se os 2 seguidores nao estiverem certos
+# Motivo (22/11): no reboot de 21/11 20:15, os dois seguidores comecaram 2 s ANTES do journald de L2 e ficaram
+# presos no arquivo de journal que ele rotacionou ao subir. Ficaram "active" e mudos por 7 h (A5 e isca SSH).
+# Correcoes: espera o journald de L2 estar ativo; mata seguidores antigos dentro de L2 (o docker exec nao
+# repassa o SIGTERM para dentro do conteiner, entao cada restart deixava um orfao); --conferir verifica
+# que ha exatamente 2 seguidores e que os dois nasceram depois do journald.
+C=host-falso
+X(){ docker exec "$C" "$@"; }
+if [ "${1:-}" = --conferir ]; then
+  X sh -c 'j=$(ps -o etimes= -C systemd-journald | head -1); n=0
+    for p in $(pgrep -f "^journalctl .* -f -n 0$"); do n=$((n+1)); [ "$(ps -o etimes= -p $p)" -le "$j" ] || exit 1; done
+    [ "$n" -eq 2 ]'
+  exit
+fi
+OUT=$1; shift
+for i in $(seq 1 90); do X systemctl is-active -q systemd-journald 2>/dev/null && break; sleep 2; done
+sleep 3
+X pkill -f "^journalctl $* -f -n 0$" 2>/dev/null
+exec docker exec "$C" journalctl "$@" -f -n 0 >> "$OUT"

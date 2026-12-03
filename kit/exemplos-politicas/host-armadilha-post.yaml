@@ -1,0 +1,38 @@
+# Fase B (21/11) -- host-armadilha em Post, com a mesma lista de excecoes da versao Sigkill
+# (comentarios e limites em host-armadilha-sigkill.yaml).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "host-armadilha"
+spec:
+  kprobes:
+  - call: "security_file_permission"
+    syscall: false
+    args:
+    - index: 0
+      type: "file"
+    - index: 1
+      type: "int"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Prefix"
+        values:
+        - "/etc/tetragon"
+        - "/var/log/tetragon"
+        - "/var/ossec/etc"
+        - "/var/ossec/logs"
+      matchBinaries:
+      - operator: "NotIn"
+        values:
+        - "/usr/bin/tetragon"
+        - "/var/ossec/bin/wazuh-agentd"
+        - "/var/ossec/bin/wazuh-logcollector"
+        - "/var/ossec/bin/wazuh-syscheckd"
+        - "/var/ossec/bin/wazuh-execd"
+        - "/var/ossec/bin/wazuh-modulesd"
+        - "/usr/lib/systemd/systemd"
+      matchActions:
+      - action: Post        # versao Post (periodo de calibracao); a Sigkill esta em contencao/host-armadilha-sigkill.yaml
+        rateLimit: "1m"
+        rateLimitScope: "process"

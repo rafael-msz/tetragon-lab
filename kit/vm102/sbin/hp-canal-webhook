@@ -1,0 +1,25 @@
+#!/bin/bash
+# /usr/local/sbin/hp-canal-webhook (manager, root 755). Canal "Custom webhook" do Notifications do indexer,
+# o mesmo que aparece no painel em Explore > Notifications > Channels (docs/OPERACAO.md, "Webhook").
+# Usa a API do indexer com o certificado de admin (so na VM 102, como root).
+#   hp-canal-webhook criar [URL]   cria (ou recria) o canal "hp-webhook-receptor" (id hp-webhook)
+#                                  URL padrao: http://127.0.0.1:8099/notifications
+#   hp-canal-webhook testar        manda a mensagem de teste do canal (como o botao "Send test message")
+#   hp-canal-webhook ver           mostra o canal
+#   hp-canal-webhook apagar        apaga o canal
+set -u
+C=/etc/wazuh-indexer/certs; API=https://127.0.0.1:9200/_plugins/_notifications; ID=hp-webhook
+q(){ curl -s -m 20 --cacert $C/root-ca.pem --cert $C/admin.pem --key $C/admin-key.pem -H 'Content-Type: application/json' "$@"; echo; }
+case "${1:-}" in
+  criar)
+    URL=${2:-http://127.0.0.1:8099/notifications}
+    q -X DELETE "$API/configs/$ID" >/dev/null
+    q -X POST "$API/configs" -d '{"config_id":"'"$ID"'","config":{"name":"hp-webhook-receptor","description":"Receptor de teste do lab (hp-webhook-receptor)","config_type":"webhook","is_enabled":true,"webhook":{"url":"'"$URL"'","method":"POST","header_params":{"Content-Type":"text/plain"}}}}' ;;
+  testar)
+    r=$(q -X POST "$API/feature/test/$ID")
+    case "$r" in *'"error"'*) r=$(q -X GET "$API/feature/test/$ID");; esac
+    echo "$r" ;;
+  ver)    q "$API/configs/$ID" ;;
+  apagar) q -X DELETE "$API/configs/$ID" ;;
+  *) echo "uso: hp-canal-webhook criar [URL] | testar | ver | apagar"; exit 2 ;;
+esac

@@ -1,0 +1,16 @@
+# Comandos do perfil A (reconhecimento e persistencia) na isca SSH. Lidos pelo atacante.py.
+# Um por linha; linhas em branco e as que comecam com # sao ignoradas. Rodam numa sessao interativa,
+# depois do marcador "/bin/echo hp-ataque=A-<id>" (que o atacante.py envia sozinho).
+# A chave do authorized_keys e FALSA: so um marcador, nao abre acesso a ninguem.
+uname -s -v -n -r -m
+cat /proc/cpuinfo | grep name | wc -l
+df -h | head -n 2 | awk 'FNR == 2 {print $2;}'
+whoami
+w
+crontab -l
+/bin/busybox cat /proc/self/exe || cat /proc/self/exe
+ps -ef | grep '[Mm]iner'
+cd ~ && rm -rf .ssh && mkdir .ssh && echo "ssh-rsa AAAA... lab" >> .ssh/authorized_keys && chmod -R go= ~/.ssh
+test -f /.dockerenv && cat /proc/1/cgroup | head -1
+grep CapEff /proc/self/status
+ls -la /var/run/docker.sock

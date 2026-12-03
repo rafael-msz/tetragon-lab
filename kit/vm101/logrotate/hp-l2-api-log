@@ -1,0 +1,12 @@
+# /etc/logrotate.d/hp-l2-api-log  (VM honeypot, L1) -- PREPARADO EM 13/11, acrescimo ao A5
+# O log de depuracao do dockerd e volumoso. copytruncate: o servico segura o arquivo aberto com ">>".
+/var/log/hp/l2-dockerd.log {
+    daily
+    maxsize 20M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

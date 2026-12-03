@@ -1,0 +1,74 @@
+# Passo 27 (22/11) -- observacao (Post, nunca mata) de comandos de reconhecimento numa sessao SSH
+# de L2. Mesmo escopo da corte-sessao (descendentes do sshd de L2, via followChildren; fora do
+# user ns do host). Gera um evento por comando de recon, que a regra 110053 do Wazuh correlaciona
+# (N numa janela curta) -> "sessao de reconhecimento". So observa (Post): nunca mata nada. Binarios: a lista padrao do atacante A (uname, whoami, id, cat, free, w, ps, nproc, crontab).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "recon-sessao"
+spec:
+  kprobes:
+  - call: "sys_execve"
+    syscall: true
+    args:
+    - index: 0
+      type: "string"
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values:
+        - "/usr/sbin/sshd"
+        followChildren: true
+      matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/uname"
+        - "/whoami"
+        - "/id"
+        - "/cat"
+        - "/free"
+        - "/w"
+        - "/ps"
+        - "/nproc"
+        - "/crontab"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Post
+  - call: "sys_execveat"
+    syscall: true
+    args:
+    - index: 0
+      type: "int"
+    - index: 1
+      type: "string"
+    selectors:
+    - matchBinaries:
+      - operator: "In"
+        values:
+        - "/usr/sbin/sshd"
+        followChildren: true
+      matchArgs:
+      - index: 1
+        operator: "Postfix"
+        values:
+        - "/uname"
+        - "/whoami"
+        - "/id"
+        - "/cat"
+        - "/free"
+        - "/w"
+        - "/ps"
+        - "/nproc"
+        - "/crontab"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Post

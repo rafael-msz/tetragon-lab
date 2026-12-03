@@ -1,0 +1,7 @@
+# Os arquivos vao para VMs Linux: sempre LF, mesmo num clone no Windows (core.autocrlf=true).
+* text=auto eol=lf
+*.ps1 text eol=lf
+*.deb binary
+*.pptx binary
+*.png binary
+*.zip binary

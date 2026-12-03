@@ -1,0 +1,39 @@
+#!/bin/bash
+# /usr/local/sbin/hp-l2-donos (L1, root 755) -- 21/11 (RELATORIO, Passo 24). Corrige os donos da rootfs de L2.
+# Problema: em 21/11, o host-falso (criado as 16:50, religado com a VM 101 as 18:07) tinha 7.106 arquivos
+# da imagem com os donos do host (0, 42, 1000...), fora do mapa de L2 (0 -> 165536); dentro de L2 eles
+# apareciam como nobody (65534): o root de L2 nao escrevia em /etc, /root, /usr..., o sshd nao lia as
+# chaves, useradd falhava. Isso quebra a isca SSH e denuncia o honeypot. Num host-falso novo, o Sysbox
+# mapeia certo, e um docker restart ou um reboot da VM nao reproduziram a falha: causa nao confirmada.
+# Correcao: pela visao do host (/proc/<pid>/root, sem executar nada em L2), desloca todo uid/gid < 65536
+# pela base do mapa de L2 e restaura os bits setuid/setgid que o chown limpa (copy-up de ate ~640 MB no
+# upperdir). Pula os pontos de montagem (/sys, /proc, /dev...). Idempotente.
+#   hp-l2-donos             corrige (o hp-rebuild-l2 chama)
+#   hp-l2-donos --conferir  so confere: sai 1 se houver arquivo fora do mapa (o hp-verifica-l1 chama)
+#   hp-l2-donos --boot      espera o host-falso subir, corrige e, se corrigiu algo, reinicia o ssh de L2
+#                           (hp-l2-donos.service, a cada boot)
+set -euo pipefail
+MODO=${1:-corrige}; C=host-falso
+if [ "$MODO" = --boot ]; then
+  for i in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Running}}' $C 2>/dev/null)" = true ] && break; sleep 3; done
+  sleep 10   # o systemd de L2 monta /sys, /proc... logo depois do start
+fi
+PID=$(docker inspect -f '{{.State.Pid}}' "$C")
+UB=$(awk '$1==0{print $2}' /proc/$PID/uid_map); GB=$(awk '$1==0{print $2}' /proc/$PID/gid_map)
+[ "${UB:-0}" -gt 0 ] && [ "${GB:-0}" -gt 0 ] || { echo "hp-l2-donos: $C sem user namespace deslocado"; exit 1; }
+EX=(); while read -r mp; do [ "$mp" = / ] || EX+=( -path ".$mp" -prune -o ); done < <(awk '{print $5}' /proc/$PID/mountinfo | sort -u)
+cd "/proc/$PID/root"
+F(){ find . -xdev "${EX[@]}" "$@"; }
+conta(){ F \( -uid -65536 -o -gid -65536 \) -printf x | wc -c; }
+antes=$(conta)
+if [ "$MODO" = --conferir ]; then echo "hp-l2-donos: $antes fora do mapa"; [ "$antes" -eq 0 ]; exit; fi
+[ "$antes" -eq 0 ] && { echo "hp-l2-donos: nada a corrigir"; exit 0; }
+SUID=$(mktemp); trap 'rm -f "$SUID"' EXIT
+F \( -uid -65536 -o -gid -65536 \) -type f -perm /6000 -printf '%m %p\0' > "$SUID"
+for u in $(F -uid -65536 -printf '%U\n' | sort -un); do F -uid "$u" -print0 | xargs -0r chown -h "$((u+UB))"; done
+for g in $(F -gid -65536 -printf '%G\n' | sort -un); do F -gid "$g" -print0 | xargs -0r chgrp -h "$((g+GB))"; done
+n=0; while IFS= read -r -d '' l; do chmod "${l%% *}" "${l#* }"; n=$((n+1)); done < "$SUID"
+depois=$(conta)
+echo "hp-l2-donos: $antes corrigidos, $n setuid/setgid restaurados, restam $depois (base $UB:$GB)"
+[ "$MODO" = --boot ] && docker exec $C systemctl restart ssh && echo "hp-l2-donos: ssh de L2 reiniciado"
+[ "$depois" -eq 0 ]

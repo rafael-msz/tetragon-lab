@@ -1,0 +1,19 @@
+# /etc/systemd/system/hp-l2-api-log.service  (VM honeypot, L1) -- PREPARADO EM 13/11, A5 do plano
+# Copia o journal do dockerd de L2 (host-falso, em --log-level=debug) para um arquivo lido pelo agente Wazuh.
+# Diferencas do plano: "-n 0" (nao repete as ultimas 10 linhas a cada reinicio) e RestartSec=5
+# (o servico cai quando o host-falso e reiniciado ou recriado e volta sozinho).
+# ATENCAO: o conteudo vem de L2, a camada sacrificial. Quem tomar L2 pode apagar ou forjar linhas.
+# Desfazer: systemctl disable --now hp-l2-api-log; rm este arquivo
+[Unit]
+Description=Laboratorio honeypot: log da API Docker de L2 (A5)
+After=docker.service
+Requires=docker.service
+
+[Service]
+# 22/11 (Passo 25.2): hp-l2-log espera o journald de L2 e mata seguidores orfaos
+ExecStart=/usr/local/sbin/hp-l2-log /var/log/hp/l2-dockerd.log -u docker -o short-iso
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

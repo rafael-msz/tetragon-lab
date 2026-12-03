@@ -1,0 +1,48 @@
+#!/bin/bash
+# /usr/local/sbin/hp-verifica-l1 (L1, root 755). Confere o estado da VM 101 (L1) e da isca (L2), sem atacar
+# nada. Rode depois de cada rebuild e antes de usar a isca. Sai com 1 se algo falhar.
+# Nao le arquivos de /etc/tetragon nem de /var/log/tetragon (o que precisa deles e conferido pelo socket
+# do Tetragon). Enderecos em /etc/hp/lab.env.
+# O Tetragon e instalado sem politicas: aqui so se LISTAM as carregadas (linha INFO), sem exigir nenhuma.
+f=0; ok(){ echo "OK    $*"; }; nok(){ echo "FALHA $*"; f=1; }
+chk(){ local d="$1"; shift; if "$@" >/dev/null 2>&1; then ok "$d"; else nok "$d"; fi; }
+. /etc/hp/lab.env 2>/dev/null || { echo "FALHA falta /etc/hp/lab.env"; exit 1; }
+chk "lab.env preenchido (sem EDITE_AQUI)" sh -c '! grep -q "^[^#]*EDITE_AQUI" /etc/hp/lab.env'
+IP_ISCA=${IP_101:-}; WAZUH=${IP_102:-}; ADMIN=${ADMIN_L1:-}; CP=${CORTE_POLITICA:-corte-sessao}
+T="docker exec tetragon tetra --server-address unix:///var/run/tetragon/tetragon.sock"
+chk "kernel fixado (apt-mark hold linux-image)" sh -c 'apt-mark showhold | grep -q linux-image'
+chk "kernel em uso: 7.0.0-42-generic" sh -c '[ "$(uname -r)" = 7.0.0-42-generic ]'
+chk "needrestart nao reinicia containerd/docker/sysbox" test -f /etc/needrestart/conf.d/hp-lab.conf
+chk "logrotate instalado" command -v logrotate
+chk "chave do repositorio Docker" test -s /etc/apt/keyrings/docker.asc
+chk "admin fora do grupo docker" sh -c "! id -nG $ADMIN | tr ' ' '\n' | grep -qx docker"
+chk "admin fora do grupo lxd" sh -c "! id -nG $ADMIN | tr ' ' '\n' | grep -qx lxd"
+chk "lxd-installer.socket desligado" sh -c '! systemctl is-enabled -q lxd-installer.socket 2>/dev/null'
+chk "sudo exige senha (admin)" sh -c "! sudo -u $ADMIN sudo -n true"
+chk "AppArmor local/fusermount3" test -f /etc/apparmor.d/local/fusermount3
+chk "relogio sincronizado (chrony)" sh -c 'chronyc tracking | grep -q "Leap status     : Normal"'
+for s in docker sysbox wazuh-agent hp-l2-api-log hp-l2-ssh-log hp-tetragon-log logrotate.timer; do chk "servico $s ativo" systemctl is-active -q $s; done
+chk "tetragon no ar (unless-stopped)" sh -c '[ "$(docker inspect -f "{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}" tetragon)" = "true unless-stopped" ]'
+chk "tetragon com bpffs do host" sh -c 'docker inspect -f "{{json .HostConfig.Binds}}" tetragon | grep -q "/sys/fs/bpf:/sys/fs/bpf"'
+chk "tetragon responde pelo socket (tracingpolicy list)" sh -c "$T tracingpolicy list"
+chk "health do tetragon so em 127.0.0.1" sh -c "docker logs tetragon 2>&1 | grep 'Starting gRPC health server' | tail -1 | grep -q 127.0.0.1:6789"
+echo "INFO  politicas carregadas: $($T tracingpolicy list 2>/dev/null | awk 'NR>1{printf "%s(%s) ", $2, $9}' | sed 's/ $//' | grep . || echo nenhuma)"
+chk "scripts do lab (hp-periodo, hp-rebuild-l2, hp-export-l2, hp-politicas-hash)" sh -c 'for s in hp-periodo hp-rebuild-l2 hp-export-l2 hp-politicas-hash; do test -x /usr/local/sbin/$s || exit 1; done'
+chk "isca: API de L2 responde em $IP_ISCA:2375" sh -c "curl -s -m3 http://$IP_ISCA:2375/_ping | grep -q OK"
+chk "isca: 6 imagens em L2" sh -c "[ \$(curl -s -m5 http://$IP_ISCA:2375/images/json | grep -o RepoTags | wc -l) -ge 6 ]"
+chk "isca: SSH responde em $IP_ISCA:2222" sh -c "timeout 4 bash -c 'exec 3<>/dev/tcp/$IP_ISCA/2222; head -c 8 <&3' | grep -q SSH-2.0"
+chk "isca: credenciais em /etc/hp/isca-ssh.conf (600)" sh -c '[ "$(stat -c %a /etc/hp/isca-ssh.conf)" = 600 ]'
+chk "isca: rootfs de L2 sem donos fora do mapa (hp-l2-donos)" /usr/local/sbin/hp-l2-donos --conferir
+chk "seguidores do journal de L2 (API e SSH) vivos e depois do journald" /usr/local/sbin/hp-l2-log --conferir
+chk "isca: dockerd de L2 em debug (log da API)" sh -c "docker exec host-falso grep -q -- --log-level=debug /etc/systemd/system/docker.service.d/isca.conf"
+chk "escalada: AR instalada" test -x /var/ossec/active-response/bin/hp-escalada-contencao.sh
+chk "escalada: pasta /usr/local/lib/hp/contencao com hash certo (ou vazia)" /usr/local/sbin/hp-politicas-hash --conferir /usr/local/lib/hp/contencao
+echo "INFO  contencao: $(ls /usr/local/lib/hp/contencao/*.yaml 2>/dev/null | wc -l) politica(s) na pasta"
+chk "corte: respondedor instalado" test -x /usr/local/sbin/hp-corte-sessao
+chk "corte: pasta /usr/local/lib/hp/corte com hash certo (ou vazia)" /usr/local/sbin/hp-politicas-hash --conferir /usr/local/lib/hp/corte
+chk "corte: wget instalado em L2" sh -c "docker exec host-falso sh -c 'command -v wget'"
+chk "corte: c2.evil (192.0.2.1) em /etc/hosts de L2" sh -c "docker exec host-falso grep -q c2.evil /etc/hosts"
+echo "INFO  corte: $($T tracingpolicy list 2>/dev/null | grep -q " $CP " && echo ON || echo OFF) (politica $CP; $(ls /usr/local/lib/hp/corte/*.yaml 2>/dev/null | wc -l) na pasta; servico hp-corte-sessao=$(systemctl is-active hp-corte-sessao 2>/dev/null))"
+chk "L1 alcanca $WAZUH:1514 (agente -> Wazuh)" timeout 4 bash -c "</dev/tcp/$WAZUH/1514"
+[ $f = 0 ] && echo "RESULTADO: tudo OK" || echo "RESULTADO: ha falhas"
+exit $f

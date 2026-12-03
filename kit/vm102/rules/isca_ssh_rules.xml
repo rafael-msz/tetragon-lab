@@ -1,0 +1,16 @@
+<!-- /var/ossec/etc/rules/isca_ssh_rules.xml (manager) -- 21/11 (RELATORIO, Passo 24). Isca SSH de L2.
+     As tentativas e a forca bruta usam as regras padrao do sshd (5710, 5716, 5760, 5763). A origem L2 vem
+     do campo location (/var/log/hp/l2-ssh.log, hp-l2-ssh-log.service na VM 101). -->
+<group name="isca_ssh,sshd,">
+  <rule id="110040" level="12">
+    <if_sid>5715, 40112</if_sid>
+    <location>l2-ssh.log</location>
+    <description>Isca SSH (L2): login aceito para $(dstuser) vindo de $(srcip)</description>
+    <!-- 40112 = sucesso depois de varias falhas do mesmo IP (o caso tipico de forca bruta); sem ela, a 110040 nao dispararia -->
+    <mitre>
+      <id>T1078</id>
+      <id>T1110</id>
+    </mitre>
+    <group>isca_ssh_login,</group>  <!-- sem authentication_success: a 40112 casa por if_group e viraria filha desta -->
+  </rule>
+</group>

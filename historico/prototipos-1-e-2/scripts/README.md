@@ -20,7 +20,7 @@ A tabela em `policies/README.md` **não é editada à mão** — é gerada:
 bash scripts/gerar-catalogo.sh
 ```
 
-O workflow em `.github/workflows/catalogo.yml` **só valida** (não altera o repo): a cada push/PR que
+(Histórico: o workflow `.github/workflows/catalogo.yml` foi removido junto com a mudança para `historico/`. O texto abaixo descreve como era.) O workflow **só validava** (não altera o repo): a cada push/PR que
 mexe em `policies/`, ele confere se a tabela está em dia e **falha** caso você tenha esquecido de
 rodar o script — aí é só rodar `bash scripts/gerar-catalogo.sh` e commitar.
 

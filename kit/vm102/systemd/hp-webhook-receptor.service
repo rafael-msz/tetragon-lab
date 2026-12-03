@@ -1,0 +1,16 @@
+# /etc/systemd/system/hp-webhook-receptor.service (manager). Receptor de teste do webhook (porta 8099).
+# Enderecos de escuta: ESCUTA em /etc/default/hp-webhook-receptor (padrao 127.0.0.1). Usuario dinamico, sem privilegio.
+[Unit]
+Description=Laboratorio honeypot: receptor de teste do webhook do Wazuh
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-/etc/default/hp-webhook-receptor
+ExecStart=/usr/bin/python3 /usr/local/sbin/hp-webhook-receptor
+DynamicUser=yes
+LogsDirectory=hp-webhook
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

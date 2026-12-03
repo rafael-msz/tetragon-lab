@@ -1,0 +1,26 @@
+#!/bin/bash
+# /usr/local/sbin/hp-export-l2 (L1, root 755) -- fase B, 21/11 (v2). Guarda os artefatos de L2 antes de
+# um rebuild (plano, "Snapshots e rebuild"): o que o atacante deixou no host-falso e nos conteineres L3.
+# v2: "docker export"/"docker diff" NAO veem as mudancas dentro de L2 nesta VM (Sysbox + snapshotter do
+# containerd: testado em 21/11, um arquivo novo em /etc/cron.d nao aparecia). Aqui a copia e feita da
+# raiz real de L2 por /proc/<pid>/root (sem executar nada dentro de L2), so dos diretorios onde ficam
+# artefatos; os L3 vem pela API de L2 (lista de mudancas + export de cada conteiner que ainda existe).
+# Saida em /var/lib/hp-evidencias (700). Mantem os 2 conjuntos mais recentes (o disco de L1 e pequeno).
+set -uo pipefail
+. /etc/hp/lab.env 2>/dev/null || { echo "falta /etc/hp/lab.env (kit-local/lab.env)"; exit 1; }
+grep -q '^[^#]*EDITE_AQUI' /etc/hp/lab.env && { echo "edite /etc/hp/lab.env: ainda ha EDITE_AQUI"; exit 1; }
+IP=$IP_101; D=/var/lib/hp-evidencias; mkdir -p "$D"; chmod 700 "$D"
+TS=$(date -u +%Y%m%dT%H%M%SZ); P="$D/l2-$TS"; mkdir -p "$P"
+PID=$(docker inspect -f '{{.State.Pid}}' host-falso 2>/dev/null) || { echo "host-falso ausente"; exit 1; }
+docker inspect host-falso > "$P/inspect.json"
+DIRS=""; for d in etc root home var/spool var/tmp tmp opt usr/local srv var/log var/www; do [ -e "/proc/$PID/root/$d" ] && DIRS="$DIRS $d"; done
+tar -C "/proc/$PID/root" --numeric-owner --one-file-system -czf "$P/l2-raiz.tar.gz" $DIRS 2>"$P/tar-avisos.txt"
+curl -s -m 10 "http://$IP:2375/containers/json?all=1" > "$P/l3-conteineres.json"
+for id in $(grep -o '"Id":"[0-9a-f]*"' "$P/l3-conteineres.json" | cut -d'"' -f4); do
+  curl -s -m 30 "http://$IP:2375/containers/$id/changes" > "$P/l3-$id-mudancas.json"
+  curl -s -m 300 "http://$IP:2375/containers/$id/export" | gzip -1 > "$P/l3-$id-export.tar.gz"
+done
+curl -s -m 10 "http://$IP:2375/images/json" > "$P/l2-imagens.json"
+( cd "$P" && sha256sum * > SHA256SUMS )
+ls -1dt "$D"/l2-*/ 2>/dev/null | tail -n +3 | xargs -r rm -rf
+echo "export: $P ($(du -sh "$P" | cut -f1)); dirs:$DIRS; L3: $(grep -o '"Id"' "$P/l3-conteineres.json" | wc -l)"

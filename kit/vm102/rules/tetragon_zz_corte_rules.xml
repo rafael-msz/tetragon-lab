@@ -1,0 +1,66 @@
+<!-- /var/ossec/etc/rules/tetragon_zz_corte_rules.xml (manager). Corte de sessao SSH e reconhecimento.
+     - 110050 e 110054 dependem de politicas com os nomes corte-sessao e recon-sessao
+       (exemplos em kit/exemplos-politicas). Se a sua politica de corte tiver outro nome, troque-o aqui
+       e em CORTE_POLITICA do lab.env.
+     - 110058 (nivel 0) e auxiliar: le o log do respondedor hp-corte-sessao (/var/log/hp/corte-sessao.log, json)
+       e so serve de mae da 110051 e da 110052.
+     Faixa 110050-110059. -->
+<group name="tetragon,honeypot,corte,">
+
+  <!-- (a) A politica de corte disparou: wget/curl numa sessao SSH de L2 foi morto (Sigkill). -->
+  <rule id="110050" level="12">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^corte-sessao$</field>
+    <description>Download-e-execucao cortado pelo Tetragon numa sessao SSH de L2 (Sigkill): $(process_kprobe.process.binary) [$(process_kprobe.process.arguments)]</description>
+    <mitre>
+      <id>T1105</id>
+      <id>T1059</id>
+    </mitre>
+    <group>corte_sessao,hp_corte,</group>
+  </rule>
+
+  <!-- (b) O respondedor cortou a sessao (SIGKILL do sshd). -->
+  <rule id="110058" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="prog">^hp-corte-sessao$</field>
+    <description>Evento do respondedor hp-corte-sessao.</description>
+    <group>hp_corte,</group>
+  </rule>
+  <rule id="110051" level="12">
+    <if_sid>110058</if_sid>
+    <field name="evento">^cortada$</field>
+    <description>Sessao SSH de L2 cortada pelo respondedor: usuario $(usuario) de $(ip):$(porta), latencia exec->corte $(latencia_exec_corte)s.</description>
+    <mitre>
+      <id>T1059</id>
+    </mitre>
+    <group>corte_sessao,hp_corte,</group>
+  </rule>
+
+  <!-- (c) Falha do respondedor, corte sem sshd achado, ou recusa por seguranca. -->
+  <rule id="110052" level="12">
+    <if_sid>110058</if_sid>
+    <field name="evento" type="pcre2">^(erro|corte_sem_sshd|corte_recusado|corte_tarde)$</field>
+    <description>Respondedor hp-corte-sessao: $(evento) (cmd $(cmd), binario $(binario)).</description>
+    <group>hp_corte,</group>
+  </rule>
+
+  <!-- (d) Sessao de reconhecimento: N comandos de recon em L2 numa janela curta (politica recon-sessao, so Post). -->
+  <rule id="110054" level="3">
+    <if_sid>110000</if_sid>
+    <field name="process_kprobe.policy_name">^recon-sessao$</field>
+    <description>Comando de reconhecimento numa sessao SSH de L2: $(process_kprobe.process.binary)</description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>recon_sessao,hp_corte,</group>
+  </rule>
+  <rule id="110053" level="10" frequency="5" timeframe="60">
+    <if_matched_sid>110054</if_matched_sid>
+    <description>Sessao de reconhecimento na isca SSH de L2: varios comandos de recon em menos de 60 s.</description>
+    <mitre>
+      <id>T1082</id>
+    </mitre>
+    <group>recon_sessao,hp_corte,</group>
+  </rule>
+
+</group>

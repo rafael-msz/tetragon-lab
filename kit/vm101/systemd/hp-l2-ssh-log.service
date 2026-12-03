@@ -1,0 +1,17 @@
+# /etc/systemd/system/hp-l2-ssh-log.service (L1) -- 21/11 (RELATORIO, Passo 24). Log do sshd de L2 para o Wazuh.
+# Mesmo desenho do hp-l2-api-log (A5): journal de L2 (identificador sshd, que inclui as linhas do PAM) em
+# formato syslog classico, para as regras padrao do sshd (5710, 5715, 5716, 5760, 5763) e a 110040.
+# ATENCAO: o conteudo vem de L2, a camada sacrificial. Quem tomar L2 pode apagar ou forjar linhas.
+[Unit]
+Description=Laboratorio honeypot: log do sshd de L2 (isca SSH)
+After=docker.service
+Requires=docker.service
+
+[Service]
+# 22/11 (Passo 25.2): hp-l2-log espera o journald de L2 e mata seguidores orfaos
+ExecStart=/usr/local/sbin/hp-l2-log /var/log/hp/l2-ssh.log -t sshd -o short
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

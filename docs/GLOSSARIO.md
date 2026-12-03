@@ -1,0 +1,55 @@
+# Glossário
+
+- **Active Response (AR):** ação automática do Wazuh quando uma regra dispara. Aqui: a escalada (carregar a contenção).
+- **Agente (Wazuh):** programa instalado na máquina vigiada (VM 101) que envia os eventos ao manager.
+- **Alerta:** evento que casou com uma regra. Tem um **nível** de 0 a 15; aqui, 12 ou mais é grave.
+- **API Docker:** a "porta de comando" do Docker pela rede. Na isca, fica aberta sem senha (porta 2375), de propósito.
+- **AppArmor:** proteção do Ubuntu que limita o que cada programa pode fazer. O lab acrescenta uma exceção para o Sysbox.
+- **Armadilha (`host-armadilha`):** política de exemplo do Tetragon que alerta quando alguém mexe nos arquivos do próprio sensor (`kit/exemplos-politicas`).
+- **Bridge (`vmbr0`):** "switch virtual" do Proxmox. Ligada à placa de rede, põe as VMs na rede de casa.
+- **Cadeia (de ataque):** sequência de eventos que, juntos, indicam um ataque (ex.: criar contêiner e escrever no sistema).
+- **Chave SSH:** par de arquivos (público e privado) que substitui a senha no SSH. A privada nunca sai do seu PC.
+- **Cloud image / cloud-init:** imagem pronta do Ubuntu que se configura sozinha no primeiro boot (usuário, IP, chave).
+- **Contenção:** políticas do Tetragon que **bloqueiam** (em vez de só observar). A escalada carrega as da pasta `/usr/local/lib/hp/contencao`.
+- **Contêiner:** programa isolado que parece ter um sistema só para ele, mas usa o kernel do hospedeiro.
+- **Corte de sessão:** derruba a sessão SSH de quem tenta baixar um programa dentro da isca.
+- **CT (Proxmox):** contêiner do sistema (LXC), mais leve que uma VM. No Proxmox, o atacante é o CT 103.
+- **Decoder:** ensina o Wazuh a "ler" um tipo de log (separar os campos).
+- **Digest (`sha256:…`):** impressão digital exata de uma imagem de contêiner.
+- **Docker:** ferramenta para criar e rodar contêineres.
+- **eBPF:** tecnologia que roda pequenos programas seguros dentro do kernel Linux. É o que permite ao Tetragon ver tudo.
+- **Escalada:** quando o Wazuh, ao ver uma cadeia, manda o Tetragon carregar a contenção.
+- **`full_log`:** no alerta do Wazuh, a linha de log inteira, como chegou. Nos eventos do Tetragon, é o único lugar onde ficam as listas `ancestors` e `args` (`docs/CAMPOS.md`).
+- **Gateway:** o roteador da sua casa, por onde se chega à internet.
+- **Hash / SHA256:** impressão digital de um arquivo. Se for igual, o arquivo é idêntico.
+- **Hyper-V:** o hipervisor do próprio Windows. Precisa ficar desligado para o VirtualBox rodar direto no processador (passo 0B.2).
+- **Honeypot / isca:** sistema feito para ser atacado e observado.
+- **Indexer / dashboard / manager:** as três partes do Wazuh: o banco de dados de alertas, o painel web e o motor de regras.
+- **IP:** endereço de um aparelho na rede (ex.: `192.168.0.21`). **IP fixo:** escolhido por você, não muda.
+- **Journal / `journalctl`:** o registro de mensagens do Linux. `journalctl -u <serviço> -f` acompanha um serviço ao vivo (Ctrl+C sai).
+- **Kernel:** o núcleo do Linux. Aqui fica travado na versão 7.0.0-42.
+- **Marcador (`hp-ataque=`):** o primeiro comando de cada sessão do atacante de teste (`/bin/echo hp-ataque=A-<id>`). Separa as execuções nos logs.
+- **L1 / L2 / L3:** as camadas do honeypot. **L1** é a VM 101 (o "servidor" real). **L2** é a isca (contêiner Sysbox que finge ser um servidor). **L3** são os contêineres que o atacante cria dentro da isca.
+- **lab.env:** arquivo único com os IPs e nomes do seu lab.
+- **Máscara / `MASK`:** tamanho da rede. `255.255.255.0` = `24`.
+- **Namespace:** "compartimento" do kernel que isola um grupo de processos (usuários, rede, processos). É assim que o Tetragon distingue L1 de L2/L3.
+- **Porta:** número que identifica um serviço num IP (22 = SSH, 443 = https, 2375 = API Docker, 1514 = agente → Wazuh).
+- **PowerShell:** o terminal do Windows. Aqui, para `ssh`, `scp`, `ssh-keygen` e o `VBoxManage`.
+- **Prompt / terminal:** a janela de texto onde se digitam comandos. O prompt termina em `$` (usuário comum) ou `#` (root).
+- **Política (Tetragon):** arquivo YAML que diz o que observar e o que fazer (alertar, matar, negar). O lab é instalado sem nenhuma; modelos em `kit/exemplos-politicas`.
+- **Porta redirecionada (VirtualBox):** uma porta do seu computador (ex.: `127.0.0.1:2201`) que o VirtualBox liga a uma porta de uma VM da Rede NAT (ex.: a 22 da VM 101).
+- **Proxmox VE:** sistema que transforma um computador em servidor de máquinas virtuais (Parte 0A do guia).
+- **Rede NAT (VirtualBox):** rede virtual do VirtualBox em que as VMs se enxergam e saem para a internet, sem ficar expostas na rede do computador. A do lab é a `HoneypotNAT` (`10.0.50.0/24`).
+- **Respondedor (`hp-corte-sessao`):** programa da VM 101 que acompanha os eventos da política de corte e derruba a sessão SSH inteira.
+- **Regra (Wazuh):** condição que transforma um evento em alerta (ex.: 110040 = login aceito na isca).
+- **Root:** o administrador do Linux. Tudo pode, por isso se usa com cuidado.
+- **Serviço (systemd):** programa que roda em segundo plano e sobe sozinho no boot. `systemctl is-active <nome>` mostra se está rodando.
+- **Snapshot:** foto da máquina num instante; dá para voltar a ela.
+- **SSH:** forma de abrir o terminal de outra máquina pela rede.
+- **sudo:** executa um comando como root, pedindo a sua senha. `sudo -i` abre um terminal de root.
+- **Sysbox:** faz um contêiner se comportar como uma máquina inteira (com systemd e Docker dentro), sem dar acesso ao kernel do hospedeiro.
+- **Tetragon:** sensor de segurança da Cilium, baseado em eBPF.
+- **VirtualBox:** programa que cria máquinas virtuais dentro do Windows (Parte 0B do guia). `VBoxManage` é a linha de comando dele.
+- **VM (máquina virtual):** computador simulado, com sistema próprio, dentro do Proxmox ou do VirtualBox.
+- **Wazuh:** plataforma de monitoramento de segurança (SIEM) que recebe, correlaciona e mostra os eventos.
+- **Webhook:** envio automático de um alerta para outro sistema por HTTP.

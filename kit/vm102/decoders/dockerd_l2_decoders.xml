@@ -1,0 +1,14 @@
+<!-- /var/ossec/etc/decoders/dockerd_l2_decoders.xml (manager) -- 21/11, A5 (RELATORIO, Passo 20).
+     O hp-l2-api-log.service grava as linhas com "journalctl -o short-iso":
+       2026-11-21T14:46:51+0000 srv-docker-01 dockerd[2064]: time="..." level=debug msg="Calling GET /version"
+     O pre-decoder do Wazuh 4.14.10 nao reconhece essa data (wazuh-logtest: "No decoder matched").
+     Este decoder casa a linha inteira e extrai o nivel e a mensagem do dockerd de L2. -->
+<decoder name="hp-dockerd-l2">
+  <prematch type="pcre2">^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4} \S+ dockerd\[\d+\]: </prematch>
+</decoder>
+
+<decoder name="hp-dockerd-l2-campos">
+  <parent>hp-dockerd-l2</parent>
+  <regex type="pcre2">level=(\w+) msg="(.*)"</regex>
+  <order>l2dockerd.level,l2dockerd.msg</order>
+</decoder>

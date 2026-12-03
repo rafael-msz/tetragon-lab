@@ -1,0 +1,40 @@
+# Fase B (21/11) -- periodo 2 (contencao). Mesma selecao da escape-mount (Post), mas no hook LSM
+# file_permission com Override: o kernel 7.0.0-42 nao tem security_file_permission na lista de
+# injecao de erros, entao o Override do plano (kprobe) nao carrega; o BPF-LSM esta ativo.
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicy
+metadata:
+  name: "escape-mount-contencao"
+spec:
+  lsmhooks:
+  - hook: "file_permission"
+    args:
+    - index: 0
+      type: "file"
+    - index: 1
+      type: "int"
+    selectors:
+    - matchArgs:
+      - index: 0
+        operator: "Postfix"
+        values:
+        - "/etc/crontab"
+        - "/etc/passwd"
+        - "/etc/shadow"
+        - "/etc/sudoers"
+        - "/etc/ld.so.preload"
+        - "/etc/ssh/sshd_config"
+        - "/.ssh/authorized_keys"
+      - index: 1
+        operator: "Mask"
+        values:
+        - "2"
+      matchNamespaces:
+      - namespace: User
+        operator: NotIn
+        values:
+        - "host_ns"
+      matchActions:
+      - action: Override
+        argError: -1
+      - action: Post

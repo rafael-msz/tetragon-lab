@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# /usr/local/sbin/hp-webhook-receptor (manager, root 755). Receptor de teste do webhook, porta 8099.
+# Faz o papel do Telegram/Slack/SOAR no lab. Recebe de dois caminhos (docs/OPERACAO.md, "Webhook"):
+#   - integracao do manager (custom-webhook): POST em /wazuh com o alerta em JSON;
+#   - Notifications do indexer (canal "Custom webhook" do painel): POST em /notifications com texto.
+# Cada POST vira uma linha em /var/log/hp-webhook/recebidos.jsonl, com a hora de chegada e o caminho.
+# Enderecos de escuta: variavel ESCUTA (separados por espaco), padrao "127.0.0.1". Definida em
+# /etc/default/hp-webhook-receptor (lido pelo servico). Ex.: ESCUTA="127.0.0.1 192.168.0.22".
+import datetime
+import json
+import os
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+ARQ = "/var/log/hp-webhook/recebidos.jsonl"
+PORTA = 8099
+TRAVA = threading.Lock()
+
+
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        corpo = self.rfile.read(min(n, 1048576))
+        try:
+            conteudo = {"alerta": json.loads(corpo)}
+        except ValueError:
+            conteudo = {"texto": corpo[:4000].decode(errors="replace")}
+        linha = {"recebido": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                 "caminho": self.path, "de": self.client_address[0]}
+        linha.update(conteudo)
+        with TRAVA, open(ARQ, "a") as f:
+            f.write(json.dumps(linha, ensure_ascii=False) + "\n")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(b'{"ok":true}')
+
+    def log_message(self, *a):
+        pass
+
+
+enderecos = os.environ.get("ESCUTA", "127.0.0.1").split() or ["127.0.0.1"]
+servidores = [ThreadingHTTPServer((e, PORTA), H) for e in enderecos]
+for s in servidores[1:]:
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+servidores[0].serve_forever()

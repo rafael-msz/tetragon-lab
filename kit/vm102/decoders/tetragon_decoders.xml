@@ -1,0 +1,8 @@
+<!-- /var/ossec/etc/decoders/tetragon_decoders.xml (manager, VM 102). Plano, passo A4. -->
+<decoder name="tetragon">
+  <program_name>^tetragon-events</program_name>
+</decoder>
+<decoder name="tetragon-json">
+  <parent>tetragon</parent>
+  <plugin_decoder>JSON_Decoder</plugin_decoder>
+</decoder>

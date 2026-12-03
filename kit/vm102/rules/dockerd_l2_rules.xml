@@ -1,0 +1,20 @@
+<!-- /var/ossec/etc/rules/dockerd_l2_rules.xml (manager) -- PREPARADO EM 13/11, A5 do plano; v2 em 21/11 (RELATORIO, Passo 20).
+     Diferenca do plano: <location> restringe a regra ao arquivo copiado de L2, para nao casar
+     com outro dockerd (por exemplo o de L1, se um dia ele for para debug).
+     v2: a v1 usava <program_name>^dockerd$</program_name>, mas a data do "journalctl -o short-iso"
+     nao passa pelo pre-decoder, entao nao havia program_name. Agora depende do decoder
+     hp-dockerd-l2 (dockerd_l2_decoders.xml) e casa o campo l2dockerd.msg. -->
+<group name="dockerd-l2,honeypot,">
+  <rule id="110200" level="3">
+    <decoded_as>hp-dockerd-l2</decoded_as>
+    <location>/var/log/hp/l2-dockerd.log</location>
+    <field name="l2dockerd.msg" type="pcre2">^Calling </field>
+    <description>API Docker de L2: chamada recebida.</description>
+  </rule>
+  <rule id="110201" level="6">
+    <if_sid>110200</if_sid>
+    <field name="l2dockerd.msg" type="pcre2">/containers/create</field>
+    <description>T1610 criacao de conteiner pela API de L2.</description>
+    <mitre><id>T1610</id></mitre>
+  </rule>
+</group>

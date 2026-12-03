@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# /usr/local/sbin/hp-corte-sessao (L1, root 750).
+# Respondedor do corte de sessao. Le o stream gRPC do Tetragon (tetra getevents, sem buffer; nao le
+# /var/log/tetragon). Para cada evento da politica de corte (nome em CORTE_POLITICA do /etc/hp/lab.env,
+# padrao corte-sessao; ex.: Sigkill de wget/curl numa sessao SSH de L2): acha, na cadeia de ancestrais do
+# evento, o sshd da conexao (nao o listener) e o mata com SIGKILL, cortando a sessao inteira.
+# Seguranca: so mata sshd que esteja FORA do user namespace do host (L2), nunca processos de L1
+# nem o listener do sshd de L2. Se nao achar sshd de sessao, so registra.
+# Log JSON em /var/log/hp/corte-sessao.log: t_exec (do evento), t_evento_recebido, t_corte e a
+# latencia t_corte - t_exec (criterio dos 100 ms, lado do servidor).
+import json, os, re, signal, subprocess, time
+from datetime import datetime, timezone
+
+LOG = "/var/log/hp/corte-sessao.log"
+GETEVENTS = ["docker", "exec", "tetragon", "tetra",
+             "--server-address", "unix:///var/run/tetragon/tetragon.sock",
+             "getevents", "-o", "json"]
+
+def host_userns():
+    try:
+        return os.readlink("/proc/1/ns/user")
+    except OSError:
+        return "user:[4026531837]"
+
+HOST_USERNS = host_userns()
+
+def politica_do_corte():
+    """Nome da politica de corte: CORTE_POLITICA do /etc/hp/lab.env (padrao corte-sessao)."""
+    nome = "corte-sessao"
+    try:
+        for linha in open("/etc/hp/lab.env", encoding="utf-8"):
+            linha = linha.split("#", 1)[0].strip()
+            if linha.startswith("CORTE_POLITICA="):
+                v = linha.split("=", 1)[1].strip()
+                if v and "EDITE_AQUI" not in v:
+                    nome = v
+    except OSError:
+        pass
+    return nome
+
+POLITICA = politica_do_corte()
+
+def jlog(**kw):
+    kw.setdefault("prog", "hp-corte-sessao")
+    kw.setdefault("ts", round(time.time(), 6))
+    try:
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(kw, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+def rfc3339_epoch(s):
+    if not s:
+        return None
+    try:
+        s2 = s.rstrip("Z")
+        if "." in s2:
+            head, frac = s2.split(".", 1)
+            s2 = head + "." + frac[:6]
+            dt = datetime.strptime(s2, "%Y-%m-%dT%H:%M:%S.%f")
+        else:
+            dt = datetime.strptime(s2, "%Y-%m-%dT%H:%M:%S")
+        return round(dt.replace(tzinfo=timezone.utc).timestamp(), 6)
+    except Exception:
+        return None
+
+def pid_of(x):
+    if isinstance(x, dict):
+        return x.get("value")
+    return x
+
+def proc_title(pid):
+    try:
+        with open("/proc/%s/cmdline" % pid, "rb") as f:
+            t = f.read().replace(b"\x00", b" ").decode("utf-8", "replace").strip()
+        if t:
+            return t
+    except OSError:
+        pass
+    try:
+        with open("/proc/%s/comm" % pid) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+def proc_userns(pid):
+    try:
+        return os.readlink("/proc/%s/ns/user" % pid)
+    except OSError:
+        return ""
+
+def eh_listener(title):
+    return "[listener]" in title or "[accepter]" in title
+
+def eh_sessao_sshd(title):
+    # "sshd: admin@pts/0", "sshd: admin@notty", "sshd: admin [priv]", "sshd: admin [net]"
+    return bool(re.search(r"sshd:\s+\S+@", title) or
+                re.search(r"sshd:\s+\S+\s+\[(priv|net)\]", title))
+
+def ip_porta(sshd_pid):
+    # best-effort: entra na net ns do sshd da sessao (L2) e le a conexao established na :22
+    try:
+        out = subprocess.run(["nsenter", "-t", str(sshd_pid), "-n", "ss", "-tnpH"],
+                             capture_output=True, text=True, timeout=2).stdout
+        for ln in out.splitlines():
+            p = ln.split()
+            # State Recv Send Local Peer ...
+            if len(p) >= 5 and p[3].rsplit(":", 1)[-1] == "22":
+                ip, _, port = p[4].rpartition(":")
+                return ip, port
+    except Exception:
+        pass
+    return "", ""
+
+def trata(evt):
+    k = evt.get("process_kprobe")
+    if not k or k.get("policy_name") != POLITICA:
+        return
+    t_recv = time.time()
+    t_exec = rfc3339_epoch(evt.get("time"))
+    proc = k.get("process", {})
+    anc = k.get("ancestors") or []
+    cmd = proc.get("arguments", "")
+    binp = proc.get("binary", "")
+    acao = k.get("action", "")
+
+    # Classifica os sshd da cadeia pela ESTRUTURA do evento (robusto: nao depende do /proc vivo,
+    # que some assim que a sessao exec cai). A lista ancestors vai do mais proximo ao mais distante,
+    # cada um e o pai do anterior. Um sshd cujo pai (proximo da lista) tambem e sshd e de sessao;
+    # o sshd cujo pai NAO e sshd e o listener de L2 (nunca matar).
+    arvore = [{"pid": pid_of(proc.get("pid")), "bin": binp, "args": cmd}]
+    for a in anc:
+        arvore.append({"pid": pid_of(a.get("pid")), "bin": a.get("binary", ""),
+                       "args": a.get("arguments", "")})
+    alvos = []
+    for i, a in enumerate(anc):
+        if not (a.get("binary") or "").endswith("/sshd"):
+            continue
+        apid = pid_of(a.get("pid"))
+        pai_eh_sshd = (i + 1 < len(anc)) and (anc[i + 1].get("binary") or "").endswith("/sshd")
+        if apid and pai_eh_sshd:
+            alvos.append(apid)  # sshd de sessao (tem sshd como pai)
+
+    if not alvos:
+        jlog(evento="corte_sem_sshd", acao=acao, cmd=cmd, binario=binp,
+             t_exec=t_exec, t_evento_recebido=round(t_recv, 6), arvore=arvore)
+        return
+
+    # enriquecimento best-effort (pode falhar se a sessao ja caiu): usuario, tty, IP e porta
+    user = tty = ip = port = ""
+    title = proc_title(alvos[0]) or (proc_title(alvos[-1]) if len(alvos) > 1 else "")
+    m = re.search(r"sshd:\s+(\S+?)(?:@(\S+)| \[)", title)
+    if m:
+        user, tty = m.group(1), (m.group(2) or "")
+    ip, port = ip_porta(alvos[-1])
+
+    # Seguranca: nunca matar um sshd no user ns do host (L1). So os de L2 (ns != host).
+    seguros = []
+    for pid in alvos:
+        uns = proc_userns(pid)
+        if uns and uns == HOST_USERNS:
+            continue
+        seguros.append(pid)
+    if not seguros:
+        jlog(evento="corte_recusado", motivo="alvos no user ns do host (L1)",
+             alvos=alvos, t_exec=t_exec, arvore=arvore)
+        return
+
+    jlog(evento="corte", t_exec=t_exec, t_evento_recebido=round(t_recv, 6),
+         alvos=seguros, usuario=user, tty=tty, ip=ip, porta=port,
+         cmd=cmd, binario=binp, arvore=arvore)
+    mortos = []
+    for pid in sorted(set(seguros), reverse=True):  # raiz da conexao por ultimo
+        try:
+            os.kill(pid, signal.SIGKILL)
+            mortos.append(pid)
+        except ProcessLookupError:
+            pass
+        except Exception as e:  # noqa: BLE001
+            jlog(evento="erro", erro="%s: %s" % (type(e).__name__, e), alvo_sshd=pid)
+    t_cut = time.time()
+    jlog(evento=("cortada" if mortos else "corte_tarde"),
+         alvos=seguros, mortos=mortos, usuario=user, ip=ip, porta=port,
+         t_exec=t_exec, t_evento_recebido=round(t_recv, 6), t_corte=round(t_cut, 6),
+         latencia_exec_corte=(round(t_cut - t_exec, 6) if t_exec else None),
+         latencia_recebido_corte=round(t_cut - t_recv, 6),
+         motivo=(None if mortos else "sshd da sessao ja saiu (a sessao ja caiu com o comando)"))
+
+def main():
+    os.makedirs("/var/log/hp", exist_ok=True)
+    jlog(evento="inicio", pid=os.getpid(), host_userns=HOST_USERNS, politica=POLITICA)
+    while True:
+        try:
+            p = subprocess.Popen(GETEVENTS, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        except Exception as e:  # noqa: BLE001
+            jlog(evento="erro_stream", erro=str(e))
+            time.sleep(2); continue
+        try:
+            for line in p.stdout:
+                if POLITICA not in line:
+                    continue
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    evt = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                trata(evt)
+        except Exception as e:  # noqa: BLE001
+            jlog(evento="erro_laco", erro=str(e))
+        finally:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+        jlog(evento="stream_reconecta")
+        time.sleep(2)
+
+if __name__ == "__main__":
+    main()

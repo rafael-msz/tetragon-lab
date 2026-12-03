@@ -1,0 +1,10 @@
+# /etc/logrotate.d/hp-corte-sessao (Passo 27)
+/var/log/hp/corte-sessao.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

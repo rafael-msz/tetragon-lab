@@ -1,0 +1,14 @@
+# /etc/systemd/system/hp-l2-donos.service (L1) -- 21/11 (RELATORIO, Passo 24). A cada boot, confere e corrige
+# os donos da rootfs de L2 (hp-l2-donos --boot). A saida vai ao journal, que o agente Wazuh le.
+[Unit]
+Description=Laboratorio honeypot: donos da rootfs de L2 (isca SSH)
+After=docker.service sysbox.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/hp-l2-donos --boot
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
